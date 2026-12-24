@@ -14,9 +14,12 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as { nickname?: string };
-    const nickname = body.nickname ?? "";
-    const user = await addUser(nickname);
+    const { nickname, characterNames } = await request.json();
+    if (typeof nickname !== "string" || !Array.isArray(characterNames) ||
+      !characterNames.length || !characterNames.every((name) => typeof name === "string")) {
+      throw new Error("등록할 캐릭터를 선택해 주세요.");
+    }
+    const user = await addUser(nickname, characterNames);
     return NextResponse.json({ user }, { status: 201 });
   } catch (error) {
     const message =

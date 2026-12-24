@@ -1,6 +1,6 @@
 "use client";
 
-import { DEFAULT_RAID_DEFINITIONS, getRaid, getRaidGroups, raidsByGroup, type RaidDefinition, type RaidId } from "@/lib/raids";
+import { DEFAULT_RAID_DEFINITIONS, getRaid, getRaidGroups, raidsByGroup, assignmentBlockReason, type RaidDefinition, type RaidId } from "@/lib/raids";
 import type { Character } from "@/lib/types";
 
 function MiniToggle({
@@ -44,6 +44,7 @@ function RaidRow({
   id,
   label,
   assigned,
+  blocked,
   noGold,
   bonus,
   cleared,
@@ -54,6 +55,7 @@ function RaidRow({
   id: string;
   label: string;
   assigned: boolean;
+  blocked: string | null;
   noGold: boolean;
   bonus: boolean;
   cleared: boolean;
@@ -81,6 +83,7 @@ function RaidRow({
           id={id}
           type="checkbox"
           checked={assigned}
+          disabled={!!blocked}
           onChange={onToggleAssigned}
           className="size-3.5 shrink-0 rounded accent-[var(--accent)]"
         />
@@ -97,6 +100,7 @@ function RaidRow({
         )}
       </label>
 
+      {blocked ? <p className="mt-1 pl-5 text-[10px] text-muted">{blocked}</p> :
       <div className="mt-1.5 flex flex-wrap gap-1 pl-5">
         <MiniToggle
           id={`${id}-nogold`}
@@ -112,7 +116,7 @@ function RaidRow({
           disabled={!assigned || noGold}
           onChange={onToggleBonus}
         />
-      </div>
+      </div>}
     </div>
   );
 }
@@ -165,6 +169,7 @@ export default function CharacterRaidPicker({
                   id={`char-${character.id}-${raid.id}`}
                   label={getRaid(raid.id, raids).label.replace(`${group} · `, "")}
                   assigned={assigned}
+                  blocked={assigned ? null : assignmentBlockReason(character, raid, raids)}
                   noGold={noGold}
                   bonus={bonus}
                   cleared={cleared}

@@ -5,10 +5,11 @@ import { applyWeeklyAmajdaResetToUser } from "@/lib/amajda";
 import { parseLeaderToolsData, type LeaderToolsData } from "@/lib/leader-tools";
 import { migrateUsers } from "@/lib/migrate";
 import { DEFAULT_RAID_DEFINITIONS, type RaidDefinition } from "@/lib/raids";
-import type { ClearPanelOrder, User } from "@/lib/types";
+import type { ClearPanelOrder, LostArkCharacter, User } from "@/lib/types";
 
 const REDIS_KEY = "daengmang:raid-data";
-const DATA_DIR = path.join(process.cwd(), "data");
+const localPreview = process.env.NODE_ENV === "development" && process.env.DAENGMANG_LOCAL_PREVIEW === "1";
+const DATA_DIR = path.join(process.cwd(), "data", localPreview ? "preview" : "");
 const DATA_FILE = path.join(DATA_DIR, "raid-data.json");
 
 export interface StoredData {
@@ -36,6 +37,7 @@ function parseClearPanelOrder(raw: unknown): ClearPanelOrder | undefined {
 }
 
 function hasRedisConfig(): boolean {
+  if (localPreview) return false;
   return !!(
     process.env.UPSTASH_REDIS_REST_URL &&
     process.env.UPSTASH_REDIS_REST_TOKEN
@@ -62,13 +64,17 @@ function parseCustomRaids(raw: unknown): RaidDefinition[] | undefined {
       difficulty: typeof r.difficulty === "string" ? r.difficulty : "",
       label: typeof r.label === "string" ? r.label : r.id,
       requiredLevel: typeof r.requiredLevel === "number" ? r.requiredLevel : 0,
+      requiredCombatPower: typeof r.requiredCombatPower === "number"
+        ? r.requiredCombatPower
+        : DEFAULT_RAID_DEFINITIONS.find((raid) => raid.id === r.id)?.requiredCombatPower ?? 0,
+      itemRewards: typeof r.itemRewards === "string" ? r.itemRewards : "",
       boundGold: typeof r.boundGold === "number" ? r.boundGold : 0,
       normalGold: typeof r.normalGold === "number" ? r.normalGold : 0,
       bonusCost: typeof r.bonusCost === "number" ? r.bonusCost : 0,
       soloRaid: r.soloRaid === true,
     });
   }
-  return raids.length > 0 ? normalizeBelgardinLabels(raids) : undefined;
+  return raw.length === 0 || raids.length > 0 ? normalizeBelgardinLabels(raids) : undefined;
 }
 
 function normalizeBelgardinLabels(raids: RaidDefinition[]): RaidDefinition[] {
@@ -94,6 +100,10 @@ function normalizeBelgardinLabels(raids: RaidDefinition[]): RaidDefinition[] {
  */
 function recoverAssignedCustomRaids(users: User[]): RaidDefinition[] | undefined {
   const defaultIds = new Set(DEFAULT_RAID_DEFINITIONS.map((raid) => raid.id));
+  // 이전 기본 레이드는 유실된 커스텀 레이드로 복원하지 않는다.
+  for (const id of ["serca-normal", "end-hard", "end-normal", "act4-hard", "act4-normal", "sacred-1", "sacred-2", "sacred-3"]) {
+    defaultIds.add(id);
+  }
   const recoveredIds = new Set<string>();
 
   for (const user of users) {
@@ -125,6 +135,8 @@ function recoverAssignedCustomRaids(users: User[]): RaidDefinition[] | undefined
             : "벨가르딘"
           : id,
         requiredLevel: 0,
+        requiredCombatPower: 0,
+        itemRewards: "",
         boundGold: 0,
         normalGold: 0,
         bonusCost: 0,
@@ -268,7 +280,7 @@ async function saveToFile(data: StoredData): Promise<void> {
   await writeJsonFile(DATA_FILE, data);
 }
 
-export async function loadStoredData(): Promise<StoredData> {
+async function loadRaidData(): Promise<StoredData> {
   if (hasRedisConfig()) {
     const redis = getRedis();
     const raw = await redis.get<StoredData>(REDIS_KEY);
@@ -302,6 +314,72 @@ export async function loadStoredData(): Promise<StoredData> {
     await saveToFile(normalized);
   }
   return normalized;
+}
+
+// 주간 리셋과 캐릭터 등록 여부에 관계없이 실리안 닉네임별 최고 기록만 유지한다.
+const POWER_KEY = "daengmang:silian:combat-power";
+const POWER_FILE = path.join(DATA_DIR, "combat-power.json");
+let powerWrites = Promise.resolve();
+
+async function readLocalPowers() {
+  const raw = await readJsonFile(POWER_FILE);
+  const records = new Map<string, number>();
+  if (raw && typeof raw === "object") {
+    for (const [name, power] of Object.entries(raw)) {
+      if (typeof power === "number" && Number.isFinite(power)) records.set(name, power);
+    }
+  }
+  return records;
+}
+
+async function applyPowerRecords(characters: { name: string; combatPower?: number | null }[]) {
+  if (!characters.length) return;
+  const records = hasRedisConfig()
+    ? await getRedis().zmscore(POWER_KEY, characters.map(c => c.name))
+    : await readLocalPowers().then(local => characters.map(c => local.get(c.name)));
+  characters.forEach((c, i) => {
+    const peak = records?.[i];
+    if (peak != null && Number.isFinite(Number(peak)) && Number(peak) > (c.combatPower ?? -1)) {
+      c.combatPower = Number(peak);
+    }
+  });
+}
+
+export async function loadStoredData(): Promise<StoredData> {
+  const data = await loadRaidData();
+  await applyPowerRecords(data.users.flatMap(u => u.characters));
+  return data;
+}
+
+export async function recordCombatPower(roster: LostArkCharacter[]) {
+  if (!roster.length) return;
+  // 이력 기능 도입 전 등록된 전투력도 첫 조회에서 보존한다.
+  const data = await loadRaidData();
+  const previous = new Map(data.users.flatMap(u => u.characters.map(c => [c.name, c.combatPower] as const)));
+  const scores = roster.flatMap(c => {
+    const score = Math.max(previous.get(c.name) ?? -1, c.combatPower ?? -1);
+    return score < 0 ? [] : [{ member: c.name, score }];
+  });
+  if (scores.length && hasRedisConfig()) {
+    // 동시 조회도 Redis에서 원자적으로 더 큰 값만 반영한다.
+    const [first, ...rest] = scores;
+    await getRedis().zadd(POWER_KEY, { gt: true }, first, ...rest);
+  } else if (scores.length) {
+    // 여러 고정 멤버의 조회가 동시에 끝나도 로컬 기록이 덮어써지지 않도록 직렬화한다.
+    const update = powerWrites.then(async () => {
+      const records = await readLocalPowers();
+      let changed = false;
+      for (const { member, score } of scores) {
+        if (score <= (records.get(member) ?? -1)) continue;
+        records.set(member, score);
+        changed = true;
+      }
+      if (changed) await writeJsonFile(POWER_FILE, Object.fromEntries(records));
+    });
+    powerWrites = update.catch(() => {});
+    await update;
+  }
+  await applyPowerRecords(roster);
 }
 
 export async function saveStoredData(data: StoredData): Promise<void> {

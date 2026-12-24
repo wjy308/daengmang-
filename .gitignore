@@ -38,6 +38,8 @@ yarn-error.log*
 # shared raid data (server-side persistence)
 /data/raid-data.json
 /data/leader-tools.json
+/data/combat-power.json
+/data/preview/
 
 # typescript
 *.tsbuildinfo

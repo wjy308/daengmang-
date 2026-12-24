@@ -1,7 +1,8 @@
 import { randomUUID } from "crypto";
+import { fetchLostArkRoster } from "@/lib/server/lostark";
 import { syncCharacterNoGoldRaids, userGoldPlan } from "@/lib/gold";
 import type { GoldOverrides } from "@/lib/gold-overrides";
-import { DEFAULT_RAID_DEFINITIONS, type RaidDefinition, type RaidId } from "@/lib/raids";
+import { DEFAULT_RAID_DEFINITIONS, assignmentBlockReason, raidBlockReason, type RaidDefinition, type RaidId } from "@/lib/raids";
 import { sameIdSet } from "@/lib/reorder";
 import {
   getEffectiveRaids,
@@ -39,6 +40,9 @@ export async function getRaidDefinitions(): Promise<RaidDefinition[]> {
 export async function upsertRaidDefinition(def: RaidDefinition): Promise<RaidDefinition[]> {
   const data = await loadStoredData();
   const base = data.customRaids ?? [...DEFAULT_RAID_DEFINITIONS];
+  if (base.some((r) => r.id !== def.id && r.group === def.group && r.difficulty === def.difficulty)) {
+    throw new Error("이미 등록된 난이도입니다.");
+  }
   const idx = base.findIndex((r) => r.id === def.id);
   if (idx >= 0) {
     base[idx] = def;
@@ -104,14 +108,19 @@ export async function setClearPanelOrder(input: {
   return next;
 }
 
-export async function addUser(nickname: string): Promise<User> {
+export async function addUser(nickname: string, characterNames: string[]): Promise<User> {
   const trimmed = nickname.trim();
-  if (!trimmed) {
-    throw new Error("닉네임을 입력해 주세요.");
+  const roster = await fetchLostArkRoster(trimmed);
+  const names = new Set(characterNames);
+  const selected = roster.filter((c) => names.has(c.name));
+  if (!selected.length || selected.length !== names.size) {
+    throw new Error("실리안 캐릭터 목록을 다시 확인해 주세요.");
   }
 
+  // 외부 조회가 끝난 뒤 최신 저장본을 읽고, 선택한 캐릭터를 한 번에 저장한다.
   const data = await loadStoredData();
-  const user: User = {
+  const existing = data.users.find((u) => u.nickname.toLowerCase() === trimmed.toLowerCase());
+  const user: User = existing ?? {
     id: randomUUID(),
     nickname: trimmed,
     characters: [],
@@ -120,7 +129,26 @@ export async function addUser(nickname: string): Promise<User> {
     amajdaItems: [],
     amajdaChecked: [],
   };
-  data.users.push(user);
+  for (const entry of selected) {
+    const owner = data.users.find((u) => u.characters.some((c) => c.name === entry.name));
+    if (owner && owner.id !== user.id) {
+      throw new Error(`${entry.name} 캐릭터는 이미 ${owner.nickname}에 등록돼 있어요.`);
+    }
+    const current = user.characters.find((c) => c.name === entry.name);
+    if (current) {
+      current.itemLevel = entry.itemLevel;
+      if (entry.combatPower != null && entry.combatPower > (current.combatPower ?? -1)) {
+        current.combatPower = entry.combatPower;
+      }
+    } else {
+      user.characters.push({
+        ...createCharacter(user, entry.name, entry.role),
+        itemLevel: entry.itemLevel,
+        combatPower: entry.combatPower,
+      });
+    }
+  }
+  if (!existing) data.users.push(user);
   await saveStoredData(data);
   return user;
 }
@@ -147,9 +175,16 @@ export async function addCharacter(
     throw new Error("유저를 찾을 수 없습니다.");
   }
 
-  const character: Character = {
+  const character = createCharacter(user, trimmed, role);
+  user.characters.push(character);
+  await saveStoredData(data);
+  return character;
+}
+
+function createCharacter(user: User, name: string, role: CharacterRole): Character {
+  return {
     id: randomUUID(),
-    name: trimmed,
+    name,
     role,
     goldIncluded: includedGoldCharacterCount(user) < MAX_GOLD_CHARACTERS,
     assignedRaids: [],
@@ -159,9 +194,6 @@ export async function addCharacter(
     amajdaItems: [],
     amajdaChecked: [],
   };
-  user.characters.push(character);
-  await saveStoredData(data);
-  return character;
 }
 
 export async function removeCharacter(
@@ -199,6 +231,7 @@ export async function toggleCharacterRaid(
   userId: string,
   characterId: string,
   raidId: Character["assignedRaids"][number],
+  nextAssigned?: boolean,
 ): Promise<void> {
   const data = await loadStoredData();
   const user = data.users.find((u) => u.id === userId);
@@ -211,6 +244,8 @@ export async function toggleCharacterRaid(
   }
 
   const assigned = character.assignedRaids.includes(raidId);
+  // 새 클라이언트는 원하는 상태를 보낸다. 동일한 요청이 반복돼도 배정이 뒤집히지 않는다.
+  if (nextAssigned === assigned) return;
   if (assigned) {
     character.assignedRaids = character.assignedRaids.filter(
       (r) => r !== raidId,
@@ -219,6 +254,11 @@ export async function toggleCharacterRaid(
     character.bonusRaids = character.bonusRaids.filter((r) => r !== raidId);
     character.clearedRaids = character.clearedRaids.filter((r) => r !== raidId);
   } else {
+    const raids = getEffectiveRaids(data);
+    const raid = raids.find((r) => r.id === raidId);
+    if (!raid) throw new Error("등록되지 않은 레이드입니다.");
+    const blocked = assignmentBlockReason(character, raid, raids);
+    if (blocked) throw new Error(blocked);
     character.assignedRaids.push(raidId);
   }
   await saveStoredData(data);
@@ -229,43 +269,30 @@ export interface PartyClearMember {
   characterId: string;
 }
 
-export async function markPartyCleared(
-  raidId: Character["assignedRaids"][number],
-  members: PartyClearMember[],
+// 수동 배정은 다음 주에도 남으므로 직접 체크한 추천은 이번 주 클리어에만 기록한다.
+// 체크와 취소가 섞인 파티도 한 번만 읽고 저장한다.
+export async function updatePartyClears(
+  raidId: RaidId, members: (PartyClearMember & { cancel: boolean })[],
 ): Promise<void> {
   const data = await loadStoredData();
-
+  const raids = getEffectiveRaids(data);
+  const raid = raids.find(r => r.id === raidId);
+  if (new Set(members.map(m => m.userId)).size !== members.length) {
+    throw new Error("계정별로 한 캐릭터만 선택해 주세요.");
+  }
   for (const member of members) {
-    const user = data.users.find((u) => u.id === member.userId);
-    if (!user) continue;
-    const character = user.characters.find((c) => c.id === member.characterId);
-    if (!character) continue;
-    if (!character.clearedRaids.includes(raidId)) {
+    const user = data.users.find(u => u.id === member.userId);
+    const character = user?.characters.find(c => c.id === member.characterId);
+    if (!character) throw new Error("등록된 캐릭터를 찾을 수 없습니다.");
+    if (member.cancel) {
+      character.clearedRaids = character.clearedRaids.filter(id => id !== raidId);
+    } else if (!character.clearedRaids.includes(raidId)) {
+      if (!raid) throw new Error("등록되지 않은 레이드입니다.");
+      const blocked = raidBlockReason(character, raid, character.clearedRaids, raids);
+      if (blocked) throw new Error(`${character.name} · ${blocked}`);
       character.clearedRaids.push(raidId);
     }
   }
-
-  await saveStoredData(data);
-}
-
-export async function unmarkPartyCleared(
-  raidId: Character["assignedRaids"][number],
-  members: PartyClearMember[],
-): Promise<void> {
-  const data = await loadStoredData();
-
-  for (const member of members) {
-    const user = data.users.find((u) => u.id === member.userId);
-    if (!user) continue;
-    const character = user.characters.find((c) => c.id === member.characterId);
-    if (!character) continue;
-    if (character.clearedRaids.includes(raidId)) {
-      character.clearedRaids = character.clearedRaids.filter(
-        (r) => r !== raidId,
-      );
-    }
-  }
-
   await saveStoredData(data);
 }
 
@@ -391,7 +418,7 @@ export async function toggleCharacterGoldIncluded(
 
   const included = includedGoldCharacterCount(user);
   if (included >= MAX_GOLD_CHARACTERS) {
-    throw new Error("골드 합산 캐릭터는 유저당 최대 6명까지 선택할 수 있습니다.");
+    throw new Error("유통 골드 수급은 유저당 최대 6명까지 선택할 수 있습니다.");
   }
 
   character.goldIncluded = true;

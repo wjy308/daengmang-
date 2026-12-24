@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { markPartyCleared, unmarkPartyCleared } from "@/lib/server/raid-store";
+import { updatePartyClears } from "@/lib/server/raid-store";
 import type { RaidId } from "@/lib/raids";
 
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       raidId?: RaidId;
-      members?: { userId: string; characterId: string }[];
+      members?: { userId: string; characterId: string; cancel?: boolean }[];
       action?: "mark" | "cancel";
     };
 
@@ -24,13 +24,10 @@ export async function POST(request: Request) {
     const members = body.members.map((m) => ({
       userId: String(m.userId),
       characterId: String(m.characterId),
+      cancel: body.action === "cancel" || m.cancel === true,
     }));
 
-    if (body.action === "cancel") {
-      await unmarkPartyCleared(body.raidId, members);
-    } else {
-      await markPartyCleared(body.raidId, members);
-    }
+    await updatePartyClears(body.raidId, members);
 
     return NextResponse.json({ ok: true });
   } catch (error) {

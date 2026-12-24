@@ -1,9 +1,9 @@
-import { getRaid, type RaidDefinition, type RaidId } from "./raids";
+import { DEFAULT_RAID_DEFINITIONS, WEEKLY_RAID_LIMIT, raidAccess, getRaid, type RaidDefinition, type RaidId } from "./raids";
 import type { GoldOverrides } from "./gold-overrides";
 import type { Character, GoldPriority, User } from "./types";
 
 /** 캐릭터 1명이 주간 골드를 받을 수 있는 레이드 수 */
-export const MAX_GOLD_RAIDS_PER_CHARACTER = 3;
+export const MAX_GOLD_RAIDS_PER_CHARACTER = WEEKLY_RAID_LIMIT;
 
 export interface GoldBreakdown {
   bound: number;
@@ -65,93 +65,54 @@ export function getRaidGoldBreakdown(
   };
 }
 
-export function getCharacterWeeklyGold(
-  character: Character,
-  overrides?: GoldOverrides,
-): GoldBreakdown {
-  let bound = 0;
-  let normal = 0;
-
-  for (const raidId of character.clearedRaids) {
-    if (character.noGoldRaids.includes(raidId)) continue;
-    const withBonus = character.bonusRaids.includes(raidId);
-    const raidGold = getRaidGoldBreakdown(raidId, withBonus, overrides);
-    bound += raidGold.bound;
-    normal += raidGold.normal;
-  }
-
-  return { bound, normal, total: bound + normal };
-}
-
-export function getUserWeeklyGold(
-  user: User,
-  overrides?: GoldOverrides,
-): GoldBreakdown {
-  return user.characters.reduce<GoldBreakdown>(
-    (acc, character) => {
-      if (!character.goldIncluded) return acc;
-      const next = getCharacterWeeklyGold(character, overrides);
-      return {
-        bound: acc.bound + next.bound,
-        normal: acc.normal + next.normal,
-        total: acc.total + next.total,
-      };
-    },
-    { bound: 0, normal: 0, total: 0 },
-  );
-}
-
-function sumBreakdown(a: GoldBreakdown, b: GoldBreakdown): GoldBreakdown {
+export function characterReward(
+  character: Character, raid: RaidDefinition, overrides?: GoldOverrides,
+): RaidGoldOption {
+  const gold = getRaidGoldBreakdown(raid.id, character.bonusRaids.includes(raid.id), overrides, [raid]);
   return {
-    bound: a.bound + b.bound,
-    normal: a.normal + b.normal,
-    total: a.total + b.total,
+    raidId: raid.id,
+    label: raid.label,
+    total: gold.total,
+    bound: character.goldIncluded ? gold.bound : gold.total,
+    normal: character.goldIncluded ? gold.normal : 0,
   };
 }
 
-function getCharacterMaxWeeklyGold(
-  character: Character,
-  overrides?: GoldOverrides,
-): GoldBreakdown {
-  return character.assignedRaids.reduce<GoldBreakdown>(
-    (acc, raidId) => {
-      if (character.noGoldRaids.includes(raidId)) return acc;
-      const withBonus = character.bonusRaids.includes(raidId);
-      const next = getRaidGoldBreakdown(raidId, withBonus, overrides);
-      return sumBreakdown(acc, next);
-    },
-    { bound: 0, normal: 0, total: 0 },
-  );
+export function sumGold(rewards: GoldBreakdown[]): GoldBreakdown {
+  return rewards.reduce((sum, r) => ({
+    total: sum.total + r.total,
+    normal: sum.normal + r.normal,
+    bound: sum.bound + r.bound,
+  }), { total: 0, normal: 0, bound: 0 });
 }
 
 export function getCharacterGoldProgress(
   character: Character,
   overrides?: GoldOverrides,
+  raids: RaidDefinition[] = DEFAULT_RAID_DEFINITIONS,
+  plan: GoldPlan = { priority: "total", tiePreference: [] },
 ): GoldProgress {
+  const picks = getWeeklyRecommendations(character, plan, overrides, raids);
   return {
-    current: getCharacterWeeklyGold(character, overrides),
-    max: getCharacterMaxWeeklyGold(character, overrides),
+    current: sumGold(picks.filter(p => character.clearedRaids.includes(p.raidId))),
+    max: sumGold(picks),
   };
 }
 
 export function getUserGoldProgress(
-  user: User,
-  overrides?: GoldOverrides,
+  user: User, overrides?: GoldOverrides, raids?: RaidDefinition[],
 ): GoldProgress {
-  return user.characters.reduce<GoldProgress>(
-    (acc, character) => {
-      if (!character.goldIncluded) return acc;
-      const next = getCharacterGoldProgress(character, overrides);
-      return {
-        current: sumBreakdown(acc.current, next.current),
-        max: sumBreakdown(acc.max, next.max),
-      };
-    },
-    {
-      current: { bound: 0, normal: 0, total: 0 },
-      max: { bound: 0, normal: 0, total: 0 },
-    },
-  );
+  const plan = userGoldPlan(user);
+  const progress = user.characters.map((c) => getCharacterGoldProgress(c, overrides, raids, plan));
+  return { current: sumGold(progress.map((p) => p.current)), max: sumGold(progress.map((p) => p.max)) };
+}
+
+export function getCharacterWeeklyGold(character: Character, overrides?: GoldOverrides, raids?: RaidDefinition[]) {
+  return getCharacterGoldProgress(character, overrides, raids).current;
+}
+
+export function getUserWeeklyGold(user: User, overrides?: GoldOverrides, raids?: RaidDefinition[]) {
+  return getUserGoldProgress(user, overrides, raids).current;
 }
 
 export function formatGold(value: number): string {
@@ -178,53 +139,13 @@ export function getGoldOptimizationInfo(
   overrides?: GoldOverrides,
   raids?: RaidDefinition[],
 ): GoldOptimizationInfo {
-  // noGoldRaids를 무시하고 배정된 모든 레이드를 계산 대상으로 삼음
-  // (현재 무골 설정에 관계없이 "어떤 3개에서 받을지" 최적화를 보여주는 것이 목적)
-  const options: RaidGoldOption[] = character.assignedRaids.map((raidId) => {
-    const withBonus = character.bonusRaids.includes(raidId);
-    const bd = getRaidGoldBreakdown(raidId, withBonus, overrides, raids);
-    return {
-      raidId,
-      label: getRaid(raidId, raids).label,
-      bound: bd.bound,
-      normal: bd.normal,
-      total: bd.total,
-    };
-  });
-
-  const byTotal = [...options]
-    .sort((a, b) => b.total - a.total)
-    .slice(0, 3);
-
-  const byNormal = [...options]
-    .filter((r) => r.normal > 0)
-    .sort((a, b) => b.normal - a.normal)
-    .slice(0, 3);
-
+  const byTotal = getWeeklyRecommendations(character, { priority: "total", tiePreference: [] }, overrides, raids);
+  const byNormal = getWeeklyRecommendations(character, { priority: "normal", tiePreference: [] }, overrides, raids);
   return {
-    byTotal,
-    byNormal,
-    totalSum: byTotal.reduce((n, r) => n + r.total, 0),
-    normalSum: byNormal.reduce((n, r) => n + r.normal, 0),
+    byTotal, byNormal,
+    totalSum: sumGold(byTotal).total,
+    normalSum: sumGold(byNormal).normal,
   };
-}
-
-function buildRaidGoldOptions(
-  character: Character,
-  overrides?: GoldOverrides,
-  raids?: RaidDefinition[],
-): RaidGoldOption[] {
-  return character.assignedRaids.map((raidId) => {
-    const withBonus = character.bonusRaids.includes(raidId);
-    const bd = getRaidGoldBreakdown(raidId, withBonus, overrides, raids);
-    return {
-      raidId,
-      label: getRaid(raidId, raids).label,
-      bound: bd.bound,
-      normal: bd.normal,
-      total: bd.total,
-    };
-  });
 }
 
 /** 골드 수급 레이드를 고를 때 쓰는 유저 설정 묶음 */
@@ -241,7 +162,7 @@ export function userGoldPlan(user: User): GoldPlan {
   };
 }
 
-/** 유통 골드 우선이어도 3칸을 비워둘 이유는 없으므로, 부족분은 총 골드로 채운다 */
+/** 유통 우선이라도 유통액이 같으면 총액을 비교한다. */
 function compareByPlan(plan: GoldPlan) {
   return (a: RaidGoldOption, b: RaidGoldOption): number => {
     if (plan.priority === "normal" && a.normal !== b.normal) {
@@ -249,7 +170,7 @@ function compareByPlan(plan: GoldPlan) {
     }
     if (a.total !== b.total) return b.total - a.total;
 
-    // 골드가 같으면 유저가 정한 선호 순서 → 그것도 없으면 가나다순
+    // 동점은 유저의 선호 순서, 유통액, 이름 순으로 결정한다.
     const ai = plan.tiePreference.indexOf(a.raidId);
     const bi = plan.tiePreference.indexOf(b.raidId);
     if (ai !== bi) {
@@ -257,35 +178,51 @@ function compareByPlan(plan: GoldPlan) {
       if (bi === -1) return -1;
       return ai - bi;
     }
-    return a.label.localeCompare(b.label, "ko");
+    return b.normal - a.normal || a.label.localeCompare(b.label, "ko");
   };
 }
 
-/** 정렬 기준이 완전히 같으면(= 어느 쪽을 골라도 무방) 같은 키 */
-function tieKey(option: RaidGoldOption, priority: GoldPriority): string {
-  return priority === "normal"
-    ? `${option.normal}/${option.total}`
-    : `${option.total}`;
+/** 완료 → 입장 가능한 수동 배정 → 자동 추천 순으로 각 레이드의 한 난이도만 남긴다. */
+function rankByGroup(
+  character: Character, plan: GoldPlan, overrides: GoldOverrides | undefined,
+  raids: RaidDefinition[], assignedOnly: boolean,
+) {
+  const groups = new Set<string>();
+  const cleared = new Set(character.clearedRaids);
+  const assigned = new Set(character.assignedRaids);
+  const candidates = raids.filter((r) =>
+    (!assignedOnly || assigned.has(r.id)) &&
+    (cleared.has(r.id) || raidAccess(character, r).status === "open"),
+  ).map((r) => ({ ...characterReward(character, r, overrides), group: r.group }));
+  const compare = compareByPlan(plan);
+  return candidates.sort((a, b) =>
+    Number(cleared.has(b.raidId)) - Number(cleared.has(a.raidId)) ||
+    Number(assigned.has(b.raidId)) - Number(assigned.has(a.raidId)) ||
+    compare(a, b),
+  ).filter((r) => {
+    if (groups.has(r.group)) return false;
+    groups.add(r.group);
+    return true;
+  });
 }
 
-/**
- * 유저 설정(골드 획득량 / 유통 골드) 기준으로 이 캐릭이 골드를 받아야 할 레이드 3개.
- *
- * 현재 무골 설정(noGoldRaids)은 무시한다 — "어디서 받아야 하는가"를 알려주는 것이
- * 목적이므로, 잘못 걸어둔 무골도 추천에 드러나야 한다.
- * 골드 합산에서 제외된 캐릭은 애초에 골드를 못 받으므로 빈 배열.
- */
-export function getRecommendedGoldRaids(
-  character: Character,
-  plan: GoldPlan,
-  overrides?: GoldOverrides,
-  raids?: RaidDefinition[],
+/** 무골 배정도 주간 자리는 차지하며, 보상만 합산에서 제외한다. */
+export function getWeeklyRecommendations(
+  character: Character, plan: GoldPlan, overrides?: GoldOverrides,
+  raids: RaidDefinition[] = DEFAULT_RAID_DEFINITIONS,
 ): RaidGoldOption[] {
-  if (!character.goldIncluded) return [];
+  return rankByGroup(character, plan, overrides, raids, false)
+    .slice(0, WEEKLY_RAID_LIMIT)
+    .map((r) => character.noGoldRaids.includes(r.raidId)
+      ? { ...r, normal: 0, bound: 0, total: 0 } : r);
+}
 
-  return buildRaidGoldOptions(character, overrides, raids)
-    .sort(compareByPlan(plan))
-    .slice(0, MAX_GOLD_RAIDS_PER_CHARACTER);
+/** 실제 배정된 레이드 중 골드 수급 대상을 찾는다. */
+export function getRecommendedGoldRaids(
+  character: Character, plan: GoldPlan, overrides?: GoldOverrides,
+  raids: RaidDefinition[] = DEFAULT_RAID_DEFINITIONS,
+): RaidGoldOption[] {
+  return rankByGroup(character, plan, overrides, raids, true).slice(0, WEEKLY_RAID_LIMIT);
 }
 
 export function getRecommendedGoldRaidIds(
@@ -300,8 +237,7 @@ export function getRecommendedGoldRaidIds(
 }
 
 /**
- * 골드가 완전히 같아서 3순위 자리를 가나다순으로 임의 결정한 레이드 묶음.
- * (예: 종막·노말과 세르카·노말은 16000/16000으로 동일)
+ * 골드가 완전히 같아서 2순위 자리를 가나다순으로 임의 결정한 레이드 묶음.
  *
  * 추천 안쪽·바깥쪽에 걸쳐 있는 묶음만 반환한다 — 전부 추천에 들었다면 고를 게 없다.
  */
@@ -311,18 +247,15 @@ export function getGoldTieGroups(
   overrides?: GoldOverrides,
   raids?: RaidDefinition[],
 ): RaidGoldOption[][] {
-  if (!character.goldIncluded) return [];
-
-  const sorted = buildRaidGoldOptions(character, overrides, raids).sort(
-    compareByPlan(plan),
-  );
+  const sorted = rankByGroup(character, plan, overrides, raids ?? DEFAULT_RAID_DEFINITIONS, false);
   const pickedIds = new Set(
     sorted.slice(0, MAX_GOLD_RAIDS_PER_CHARACTER).map((o) => o.raidId),
   );
 
   const groups = new Map<string, RaidGoldOption[]>();
   for (const option of sorted) {
-    const key = tieKey(option, plan.priority);
+    if (character.clearedRaids.includes(option.raidId) || character.assignedRaids.includes(option.raidId)) continue;
+    const key = `${option.normal}/${option.total}`;
     const group = groups.get(key);
     if (group) group.push(option);
     else groups.set(key, [option]);
@@ -338,8 +271,7 @@ export function getGoldTieGroups(
 
 /**
  * 골드 기준에 맞춰 무골 표시를 다시 계산한다.
- * 배정(assignedRaids)은 건드리지 않고, 추천 3개 밖의 레이드만 무골로 표시.
- * 골드 합산 제외 캐릭은 애초에 골드를 못 받으므로 기존 설정을 그대로 둔다.
+ * 배정(assignedRaids)은 건드리지 않고, 추천 2개 밖의 레이드만 무골로 표시.
  */
 export function syncCharacterNoGoldRaids(
   character: Character,
@@ -347,7 +279,7 @@ export function syncCharacterNoGoldRaids(
   overrides?: GoldOverrides,
   raids?: RaidDefinition[],
 ): RaidId[] {
-  if (!character.goldIncluded) return character.noGoldRaids;
+  if (character.assignedRaids.length <= WEEKLY_RAID_LIMIT) return character.noGoldRaids;
 
   const recommended = getRecommendedGoldRaidIds(character, plan, overrides, raids);
   return character.assignedRaids.filter((raidId) => !recommended.has(raidId));

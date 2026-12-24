@@ -57,7 +57,15 @@ export function useRaidStore() {
   const [raids, setRaids] = useState<RaidDefinition[]>(DEFAULT_RAID_DEFINITIONS);
   const [hydrated, setHydrated] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mutatingRef = useRef(false);
+  // 같은 브라우저의 연속 수정은 순서대로 저장한다. 이전 폴링 응답은 새 배정을 덮지 못한다.
+  const writeQueue = useRef(Promise.resolve());
+  const pendingWrites = useRef(0);
+  const queueWrite = useCallback(<T,>(action: () => Promise<T>) => {
+    pendingWrites.current++;
+    const result = writeQueue.current.then(action).finally(() => { pendingWrites.current--; });
+    writeQueue.current = result.then(() => {}, () => {});
+    return result;
+  }, []);
 
   const applyUsers = useCallback((users: User[]) => {
     setData((prev) => {
@@ -70,9 +78,10 @@ export function useRaidStore() {
   }, []);
 
   const refresh = useCallback(async () => {
+    const version = writeQueue.current;
     const users = await raidApi.fetchUsers();
+    if (version !== writeQueue.current) return;
     applyUsers(users);
-    setError(null);
   }, [applyUsers]);
 
   useEffect(() => {
@@ -110,7 +119,7 @@ export function useRaidStore() {
     if (!hydrated) return;
 
     const id = window.setInterval(() => {
-      if (mutatingRef.current) return;
+      if (pendingWrites.current) return;
       void refresh().catch(() => {
         /* polling errors are silent */
       });
@@ -121,7 +130,7 @@ export function useRaidStore() {
 
   const runMutation = useCallback(
     async (update: (prev: AppData) => AppData, action: () => Promise<void>) => {
-      mutatingRef.current = true;
+      setError(null);
       setData((prev) => {
         const next = update(prev);
         if (next.selectedUserId !== prev.selectedUserId) {
@@ -130,55 +139,41 @@ export function useRaidStore() {
         return next;
       });
 
-      try {
-        await action();
-        await refresh();
-        setError(null);
-      } catch (e) {
-        await refresh();
-        setError(e instanceof Error ? e.message : "저장에 실패했습니다.");
-      } finally {
-        mutatingRef.current = false;
-      }
+      return queueWrite(async () => {
+        let error: string | null = null;
+        try {
+          await action();
+        } catch (e) {
+          error = e instanceof Error ? e.message : "저장에 실패했습니다.";
+        }
+        // 마지막 요청 뒤에만 서버 상태로 동기화해야 다음 요청의 화면 반영이 유지된다.
+        if (pendingWrites.current === 1) {
+          try {
+            await refresh();
+          } catch {
+            error ??= "저장 결과를 확인할 수 없어요. 연결 상태를 확인해 주세요.";
+          }
+        }
+        if (error) setError(error);
+        return error;
+      });
     },
-    [refresh],
+    [queueWrite, refresh],
   );
 
-  const addUser = useCallback(
-    (nickname: string) => {
-      const trimmed = nickname.trim();
-      if (!trimmed) return;
-
-      void runMutation(
-        (prev) => ({
-          users: [
-            ...prev.users,
-            {
-              id: "pending-user",
-              nickname: trimmed,
-              characters: [],
-              goldPriority: "total",
-              goldTiePreference: [],
-              amajdaItems: [],
-              amajdaChecked: [],
-            },
-          ],
-          selectedUserId: "pending-user",
-        }),
-        async () => {
-          const user = await raidApi.createUser(trimmed);
-          setData((prev) => ({
-            users: prev.users.map((u) =>
-              u.id === "pending-user" ? user : u,
-            ),
-            selectedUserId: user.id,
-          }));
-          saveSelectedUserId(user.id);
-        },
-      );
-    },
-    [runMutation],
-  );
+  const addUser = useCallback(async (nickname: string, names: string[]) => {
+    return queueWrite(async () => {
+      const user = await raidApi.createUser(nickname, names);
+      setData((prev) => ({
+        users: prev.users.some((u) => u.id === user.id)
+          ? prev.users.map((u) => u.id === user.id ? user : u)
+          : [...prev.users, user],
+        selectedUserId: user.id,
+      }));
+      saveSelectedUserId(user.id);
+      setError(null);
+    });
+  }, [queueWrite]);
 
   const removeUser = useCallback(
     (userId: string) => {
@@ -288,7 +283,9 @@ export function useRaidStore() {
 
   const toggleCharacterRaid = useCallback(
     (userId: string, characterId: string, raidId: RaidId) => {
-      void runMutation(
+      const character = data.users.find(u => u.id === userId)?.characters.find(c => c.id === characterId);
+      const nextAssigned = !character?.assignedRaids.includes(raidId);
+      return runMutation(
         (prev) => ({
           ...prev,
           users: prev.users.map((u) => {
@@ -297,8 +294,8 @@ export function useRaidStore() {
               ...u,
               characters: u.characters.map((c) => {
                 if (c.id !== characterId) return c;
-                const assigned = c.assignedRaids.includes(raidId);
-                if (assigned) {
+                if (c.assignedRaids.includes(raidId) === nextAssigned) return c;
+                if (!nextAssigned) {
                   return {
                     ...c,
                     assignedRaids: c.assignedRaids.filter((r) => r !== raidId),
@@ -315,10 +312,10 @@ export function useRaidStore() {
             };
           }),
         }),
-        () => raidApi.toggleCharacterRaid(userId, characterId, raidId),
+        () => raidApi.toggleCharacterRaid(userId, characterId, raidId, nextAssigned),
       );
     },
-    [runMutation],
+    [data.users, runMutation],
   );
 
   const toggleCharacterNoGold = useCallback(
@@ -395,7 +392,7 @@ export function useRaidStore() {
         targetUser.characters.filter((c) => c.goldIncluded).length >=
           MAX_GOLD_CHARACTERS
       ) {
-        setError("골드 합산 캐릭터는 유저당 최대 6명까지 선택할 수 있습니다.");
+        setError("유통 골드 수급은 유저당 최대 6명까지 선택할 수 있습니다.");
         return;
       }
 
@@ -418,63 +415,31 @@ export function useRaidStore() {
     [data.users, runMutation],
   );
 
-  const markPartyCleared = useCallback(
-    (
-      raidId: RaidId,
-      members: { userId: string; characterId: string }[],
-    ) => {
+  const updatePartyClears = useCallback(
+    (raidId: RaidId, toMark: raidApi.PartyClearMember[], toCancel: raidApi.PartyClearMember[]) => {
+      const members = [
+        ...toMark.map(m => ({ ...m, cancel: false })),
+        ...toCancel.map(m => ({ ...m, cancel: true })),
+      ];
+      if (!members.length) return;
       void runMutation(
         (prev) => ({
           ...prev,
-          users: prev.users.map((user) => ({
+          users: prev.users.map(user => ({
             ...user,
-            characters: user.characters.map((character) => {
-              const isMember = members.some(
-                (m) =>
-                  m.userId === user.id && m.characterId === character.id,
-              );
-              if (!isMember || character.clearedRaids.includes(raidId)) {
-                return character;
-              }
+            characters: user.characters.map(c => {
+              const change = members.find(m => m.userId === user.id && m.characterId === c.id);
+              if (!change || c.clearedRaids.includes(raidId) !== change.cancel) return c;
               return {
-                ...character,
-                clearedRaids: [...character.clearedRaids, raidId],
+                ...c,
+                clearedRaids: change.cancel
+                  ? c.clearedRaids.filter(id => id !== raidId)
+                  : [...c.clearedRaids, raidId],
               };
             }),
           })),
         }),
-        () => raidApi.markPartyCleared(raidId, members),
-      );
-    },
-    [runMutation],
-  );
-
-  const cancelPartyCleared = useCallback(
-    (
-      raidId: RaidId,
-      members: { userId: string; characterId: string }[],
-    ) => {
-      void runMutation(
-        (prev) => ({
-          ...prev,
-          users: prev.users.map((user) => ({
-            ...user,
-            characters: user.characters.map((character) => {
-              const isMember = members.some(
-                (m) =>
-                  m.userId === user.id && m.characterId === character.id,
-              );
-              if (!isMember || !character.clearedRaids.includes(raidId)) {
-                return character;
-              }
-              return {
-                ...character,
-                clearedRaids: character.clearedRaids.filter((r) => r !== raidId),
-              };
-            }),
-          })),
-        }),
-        () => raidApi.unmarkPartyCleared(raidId, members),
+        () => raidApi.updatePartyClears(raidId, members),
       );
     },
     [runMutation],
@@ -620,12 +585,13 @@ export function useRaidStore() {
               character,
               plan,
               goldOverrides,
+              raids,
             ),
           })),
         };
       }),
     }),
-    [],
+    [raids],
   );
 
   const setUserGoldPriority = useCallback(
@@ -870,8 +836,7 @@ export function useRaidStore() {
     toggleCharacterNoGold,
     toggleCharacterBonus,
     toggleCharacterGoldIncluded,
-    markPartyCleared,
-    cancelPartyCleared,
+    updatePartyClears,
     reorderCharacters,
     reorderCharacterRaids,
     setUserGoldPriority,

@@ -1,4 +1,4 @@
-import { getRaid, RAID_DEFINITIONS, type RaidDefinition, type RaidId } from "./raids";
+import { getRaid, raidBlockReason, RAID_DEFINITIONS, type RaidDefinition, type RaidId } from "./raids";
 import { buildRoster, type RosterEntry } from "./roster";
 import type { CharacterRole, User } from "./types";
 
@@ -175,8 +175,10 @@ export function planParties(users: User[], raids: RaidDefinition[] = RAID_DEFINI
     const assigned = roster.filter((e) =>
       e.character.assignedRaids.includes(raidId),
     );
-    const available = assigned.filter(
-      (e) => !e.character.clearedRaids.includes(raidId),
+    const raid = raids.find((r) => r.id === raidId);
+    if (!raid || raid.soloRaid) continue;
+    const available = assigned.filter(({ character }) =>
+      !raidBlockReason(character, raid, character.clearedRaids, raids),
     );
 
     if (available.length === 0 && assigned.length > 0) {
@@ -185,12 +187,11 @@ export function planParties(users: User[], raids: RaidDefinition[] = RAID_DEFINI
         raidLabel: getRaid(raidId, raids).label,
         parties: [],
         leftover: [],
-        unavailableReason: "클리어 완료",
+        unavailableReason: assigned.every((e) => e.character.clearedRaids.includes(raidId))
+          ? "클리어 완료" : "입장 가능 캐릭터 없음",
       });
       continue;
     }
-
-    if (getRaid(raidId, raids).soloRaid) continue;
 
     const { parties, leftover, unavailableReason } = formParties(
       raidId,

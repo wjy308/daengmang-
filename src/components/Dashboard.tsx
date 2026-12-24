@@ -38,7 +38,7 @@ const BOARD_OPEN_KEY = "daengmang-dashboard-open";
 const ROW_LAYOUT_KEY = "daengmang-dashboard-row-layout";
 /** 유저 카드 표시 순서 (브라우저별) */
 const USER_ORDER_KEY = "daengmang-dashboard-user-order";
-/** 골드 합산 제외 캐릭터를 펼쳐 뒀는지 (캐릭터 id별) */
+/** 귀속 전용 캐릭터를 펼쳐 뒀는지 (캐릭터 id별) */
 const CHAR_EXPANDED_KEY_PREFIX = "daengmang-char-expanded:";
 
 interface DashboardProps {
@@ -74,7 +74,7 @@ function getPendingRaids(user: User, raids: RaidDefinition[] = DEFAULT_RAID_DEFI
   for (const character of user.characters) {
     for (const raidId of character.assignedRaids) {
       if (character.clearedRaids.includes(raidId)) continue;
-      const isGold = character.goldIncluded && !character.noGoldRaids.includes(raidId);
+      const isGold = !character.noGoldRaids.includes(raidId);
       const key = `${raidId}:${isGold}`;
       if (!map.has(key)) {
         map.set(key, { id: key, label: getRaid(raidId, raids).label, dealers: 0, supports: 0, hasGold: isGold, charNames: [] });
@@ -461,7 +461,7 @@ function GoldIncludedBadge({ included }: { included: boolean }) {
           : "bg-[var(--chip-muted-bg)] text-muted"
       }`}
     >
-      {included ? "합산" : "제외"}
+      {included ? "유통 수급" : "전액 귀속"}
     </span>
   );
 }
@@ -496,9 +496,9 @@ function CharacterCard({
   ) => void;
   onToggleGoldIncluded: () => void;
 }) {
-  const raids = listCharacterRaids(character);
+  const raids = listCharacterRaids(character, raidDefs);
   const clearedCount = raids.filter((r) => r.cleared).length;
-  const gold = getCharacterGoldProgress(character, goldOverrides);
+  const gold = getCharacterGoldProgress(character, goldOverrides, raidDefs, goldPlan);
   const optimizationInfo = getGoldOptimizationInfo(character, goldOverrides, raidDefs);
   const recommendedRaidIds = getRecommendedGoldRaidIds(
     character,
@@ -515,7 +515,6 @@ function CharacterCard({
     false,
   );
 
-  /** 골드 합산에서 빠진 캐릭은 볼 게 적어서 기본으로 접어 이름만 남긴다 */
   const collapsible = !character.goldIncluded;
   const collapsed = collapsible && !expanded;
 
@@ -561,7 +560,7 @@ function CharacterCard({
                   toggleExpanded();
                 }}
                 aria-expanded={expanded}
-                title={collapsed ? "펼치기 (골드 합산 제외)" : "접기"}
+                title={collapsed ? "펼치기 (전액 귀속)" : "접기"}
                 className="rounded border border-border px-1 text-[10px] leading-tight text-muted-subtle transition hover:border-border-strong hover:text-muted"
               >
                 {collapsed ? "+" : "−"}
@@ -577,6 +576,10 @@ function CharacterCard({
           </div>
         </div>
 
+        <p className="mt-1 text-[11px] tabular-nums text-muted">
+          Lv. {character.itemLevel?.toFixed(2) ?? "—"} · 전투력 {character.combatPower?.toLocaleString("ko-KR") ?? "—"}
+          {collapsed && " · 전액 귀속"}
+        </p>
         {!collapsed && (
           <>
           {rowLayout && (
@@ -598,7 +601,7 @@ function CharacterCard({
             }}
             className="mt-1 inline-block whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-[10px] text-muted transition hover:border-border-strong hover:text-foreground"
           >
-            골드 합산 {character.goldIncluded ? "해제" : "포함"}
+            유통 수급 {character.goldIncluded ? "해제" : "지정"}
           </span>
 
           {raids.length > 0 ? (
@@ -645,7 +648,7 @@ function CharacterCard({
           </p>
           <p className="text-muted-subtle text-[11px]">
             {" "}
-            - 일반 {formatGold(gold.current.normal)} / {formatGold(gold.max.normal)}
+            - 유통 {formatGold(gold.current.normal)} / {formatGold(gold.max.normal)}
           </p>
 
           <p className="mt-2 text-[10px] text-muted-subtle lg:hidden">
@@ -705,7 +708,7 @@ function UserCard({
     (n, c) => n + c.clearedRaids.length,
     0,
   );
-  const weeklyGold = getUserGoldProgress(user, goldOverrides);
+  const weeklyGold = getUserGoldProgress(user, goldOverrides, raidDefs);
   const goldPlan = userGoldPlan(user);
   const characterIds = user.characters.map((c) => c.id);
   const characterDrag = useDragReorder<string>();
@@ -786,7 +789,7 @@ function UserCard({
               - 귀속 {formatGold(weeklyGold.current.bound)} / {formatGold(weeklyGold.max.bound)}
             </p>
             <p className="text-[10px] text-accent-soft">
-              - 일반 {formatGold(weeklyGold.current.normal)} / {formatGold(weeklyGold.max.normal)}
+              - 유통 {formatGold(weeklyGold.current.normal)} / {formatGold(weeklyGold.max.normal)}
             </p>
           </div>
           <button
@@ -969,7 +972,7 @@ export default function Dashboard({
                 className={
                   rowLayout
                     ? "flex flex-col gap-3"
-                    : "grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                    : "grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))]"
                 }
               >
                 {orderedUsers.map((user, index) => (

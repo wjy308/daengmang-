@@ -53,6 +53,7 @@ export async function PATCH(
         | "toggleAmajdaChecked"
         | "setAmajdaResetWeekly";
       raidId?: RaidId;
+      assigned?: boolean;
       raidIds?: RaidId[];
       label?: string;
       period?: string;
@@ -100,7 +101,7 @@ export async function PATCH(
     }
 
     if (body.action === "toggleRaid" && body.raidId) {
-      await toggleCharacterRaid(userId, characterId, body.raidId);
+      await toggleCharacterRaid(userId, characterId, body.raidId, body.assigned);
       return NextResponse.json({ ok: true });
     }
 

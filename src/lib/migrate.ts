@@ -43,6 +43,8 @@ export function migrateCharacter(raw: Record<string, unknown>): Character {
   return {
     id: String(raw.id),
     name: String(raw.name),
+    itemLevel: typeof raw.itemLevel === "number" ? raw.itemLevel : undefined,
+    combatPower: typeof raw.combatPower === "number" ? raw.combatPower : null,
     role,
     goldIncluded: typeof raw.goldIncluded === "boolean" ? raw.goldIncluded : false,
     assignedRaids: Array.isArray(raw.assignedRaids)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { DEFAULT_RAID_DEFINITIONS, type RaidDefinition } from "@/lib/raids";
 import { formatGold } from "@/lib/gold";
 
@@ -10,6 +10,8 @@ interface FormState {
   difficulty: string;
   label: string;
   requiredLevel: string;
+  requiredCombatPower: string;
+  itemRewards: string;
   boundGold: string;
   normalGold: string;
   bonusCost: string;
@@ -22,6 +24,8 @@ const EMPTY_FORM: FormState = {
   difficulty: "",
   label: "",
   requiredLevel: "0",
+  requiredCombatPower: "0",
+  itemRewards: "",
   boundGold: "0",
   normalGold: "0",
   bonusCost: "0",
@@ -33,8 +37,10 @@ function raidToForm(r: RaidDefinition): FormState {
     id: r.id,
     group: r.group,
     difficulty: r.difficulty,
-    label: r.label,
+    label: r.label === (r.difficulty ? `${r.group} · ${r.difficulty}` : r.group) ? "" : r.label,
     requiredLevel: String(r.requiredLevel),
+    requiredCombatPower: String(r.requiredCombatPower),
+    itemRewards: r.itemRewards,
     boundGold: String(r.boundGold),
     normalGold: String(r.normalGold),
     bonusCost: String(r.bonusCost),
@@ -47,14 +53,16 @@ function formToRaid(f: FormState): RaidDefinition {
   const difficulty = f.difficulty.trim();
   const label = f.label.trim() || (difficulty ? `${group} · ${difficulty}` : group);
   return {
-    id: f.id.trim(),
+    id: f.id || crypto.randomUUID(),
     group,
     difficulty,
     label,
-    requiredLevel: parseInt(f.requiredLevel, 10) || 0,
-    boundGold: parseInt(f.boundGold, 10) || 0,
-    normalGold: parseInt(f.normalGold, 10) || 0,
-    bonusCost: parseInt(f.bonusCost, 10) || 0,
+    requiredLevel: Number(f.requiredLevel),
+    requiredCombatPower: Number(f.requiredCombatPower),
+    itemRewards: f.itemRewards.trim(),
+    boundGold: Number(f.boundGold),
+    normalGold: Number(f.normalGold),
+    bonusCost: Number(f.bonusCost),
     soloRaid: f.soloRaid || undefined,
   };
 }
@@ -74,7 +82,7 @@ function NumberInput({
       <input
         type="number"
         min="0"
-        step="100"
+        step="any"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-border bg-input px-2.5 py-1.5 text-sm outline-none focus:border-accent"
@@ -132,10 +140,9 @@ function RaidForm({
   const handleSave = async () => {
     setErr(null);
     const def = formToRaid(form);
-    if (!def.id) { setErr("레이드 ID를 입력해주세요."); return; }
-    if (!def.group) { setErr("그룹명을 입력해주세요."); return; }
-    if (isNew && raids.some((r) => r.id === def.id)) {
-      setErr("이미 존재하는 레이드 ID입니다."); return;
+    if (!def.group) { setErr("레이드 이름을 입력해 주세요."); return; }
+    if (raids.some((r) => r.id !== def.id && r.group === def.group && r.difficulty === def.difficulty)) {
+      setErr("같은 이름과 난이도의 레이드가 있어요."); return;
     }
     setSaving(true);
     try {
@@ -146,15 +153,6 @@ function RaidForm({
       setSaving(false);
     }
   };
-
-  // label 자동 완성: group + difficulty 기반
-  useEffect(() => {
-    if (!form.label || form.label === initial.label) {
-      const auto = form.difficulty ? `${form.group} · ${form.difficulty}` : form.group;
-      setForm((f) => ({ ...f, label: auto }));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.group, form.difficulty]);
 
   const bound = parseInt(form.boundGold, 10) || 0;
   const normal = parseInt(form.normalGold, 10) || 0;
@@ -167,9 +165,8 @@ function RaidForm({
       <p className="text-sm font-semibold">{isNew ? "새 레이드 추가" : "레이드 수정"}</p>
 
       <div className="grid grid-cols-2 gap-3">
-        <TextInput label="레이드 ID *" value={form.id} placeholder="예: serca-hard" onChange={set("id")} />
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-muted">그룹 *</span>
+        <label className="flex flex-col gap-0.5">
+          <span className="text-[10px] text-muted">레이드 이름 *</span>
           <input
             list="group-suggestions"
             value={form.group}
@@ -180,10 +177,11 @@ function RaidForm({
           <datalist id="group-suggestions">
             {existingGroups.map((g) => <option key={g} value={g} />)}
           </datalist>
-        </div>
+        </label>
         <TextInput label="난이도" value={form.difficulty} placeholder="예: 하드" onChange={set("difficulty")} />
-        <TextInput label="표시 이름" value={form.label} placeholder="자동 생성" onChange={set("label")} />
         <NumberInput label="요구 아이템 레벨" value={form.requiredLevel} onChange={set("requiredLevel")} />
+        <NumberInput label="요구 전투력" value={form.requiredCombatPower} onChange={set("requiredCombatPower")} />
+        <TextInput label="표시 이름" value={form.label} placeholder="자동 생성" onChange={set("label")} />
         <div className="flex items-end gap-2">
           <label className="flex items-center gap-1.5 cursor-pointer">
             <input
@@ -199,10 +197,16 @@ function RaidForm({
 
       <div className="grid grid-cols-3 gap-3">
         <NumberInput label="귀속 골드" value={form.boundGold} onChange={set("boundGold")} />
-        <NumberInput label="일반 골드" value={form.normalGold} onChange={set("normalGold")} />
+        <NumberInput label="유통 골드" value={form.normalGold} onChange={set("normalGold")} />
         <NumberInput label="더보기 비용" value={form.bonusCost} onChange={set("bonusCost")} />
       </div>
 
+      <label className="block text-xs text-muted">
+        아이템 보상
+        <textarea rows={2} value={form.itemRewards} onChange={(e) => set("itemRewards")(e.target.value)}
+          placeholder="아이템 이름과 수량을 자유롭게 입력하세요"
+          className="mt-1 block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground" />
+      </label>
       <p className="text-[11px] text-muted">
         총 골드 {formatGold(preview)}
         {cost > 0 && ` · 더보기 후 ${formatGold(afterBonus)}`}
@@ -373,11 +377,8 @@ export default function RaidDefinitionModal({
                       <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium truncate">{raid.label}</p>
-                          <p className="text-[10px] text-muted">
-                            {raid.id}
-                            {raid.requiredLevel > 0 && ` · ${raid.requiredLevel.toLocaleString()}`}
-                            {" · "}
-                            {formatGold(raid.boundGold + raid.normalGold)}
+                          <p className="mt-1 text-xs text-muted">
+                            Lv. {raid.requiredLevel} · 전투력 {raid.requiredCombatPower.toLocaleString("ko-KR")}
                             {!defaultIds.has(raid.id) && (
                               <span className="ml-1 rounded bg-accent/10 px-1 text-accent-soft">커스텀</span>
                             )}
@@ -385,6 +386,10 @@ export default function RaidDefinitionModal({
                               <span className="ml-1 text-muted-subtle">솔로</span>
                             )}
                           </p>
+                          <p className="mt-1 text-xs tabular-nums">
+                            {formatGold(raid.boundGold + raid.normalGold)} · 유통 {formatGold(raid.normalGold)} · 귀속 {formatGold(raid.boundGold)}
+                          </p>
+                          {raid.itemRewards && <p className="mt-1 whitespace-pre-line break-all text-xs text-muted">{raid.itemRewards}</p>}
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <button

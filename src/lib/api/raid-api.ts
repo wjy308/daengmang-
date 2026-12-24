@@ -4,6 +4,7 @@ import type {
   Character,
   CharacterRole,
   GoldPriority,
+  LostArkCharacter,
   User,
 } from "@/lib/types";
 
@@ -71,10 +72,17 @@ export async function fetchUsers(): Promise<User[]> {
   return data.users;
 }
 
-export async function createUser(nickname: string): Promise<User> {
+export async function fetchRoster(nickname: string): Promise<LostArkCharacter[]> {
+  const { characters } = await request<{ characters: LostArkCharacter[] }>(
+    `/api/lostark?name=${encodeURIComponent(nickname)}`,
+  );
+  return characters;
+}
+
+export async function createUser(nickname: string, characterNames: string[]): Promise<User> {
   const data = await request<{ user: User }>("/api/users", {
     method: "POST",
-    body: JSON.stringify({ nickname }),
+    body: JSON.stringify({ nickname, characterNames }),
   });
   return data.user;
 }
@@ -130,12 +138,13 @@ export async function toggleCharacterRaid(
   userId: string,
   characterId: string,
   raidId: RaidId,
+  assigned: boolean,
 ): Promise<void> {
   await request<{ ok: true }>(
     `/api/users/${userId}/characters/${characterId}`,
     {
       method: "PATCH",
-      body: JSON.stringify({ action: "toggleRaid", raidId }),
+      body: JSON.stringify({ action: "toggleRaid", raidId, assigned }),
     },
   );
 }
@@ -186,23 +195,12 @@ export interface PartyClearMember {
   characterId: string;
 }
 
-export async function markPartyCleared(
-  raidId: RaidId,
-  members: PartyClearMember[],
+export async function updatePartyClears(
+  raidId: RaidId, members: (PartyClearMember & { cancel: boolean })[],
 ): Promise<void> {
   await request<{ ok: true }>("/api/party-clear", {
     method: "POST",
     body: JSON.stringify({ raidId, members }),
-  });
-}
-
-export async function unmarkPartyCleared(
-  raidId: RaidId,
-  members: PartyClearMember[],
-): Promise<void> {
-  await request<{ ok: true }>("/api/party-clear", {
-    method: "POST",
-    body: JSON.stringify({ raidId, members, action: "cancel" }),
   });
 }
 

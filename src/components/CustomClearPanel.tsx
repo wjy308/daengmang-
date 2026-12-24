@@ -7,7 +7,7 @@ import { applySavedOrder, reorderSubset } from "@/lib/reorder";
 import { buildRoster } from "@/lib/roster";
 import { DEFAULT_RAID_DEFINITIONS, type RaidDefinition, type RaidId } from "@/lib/raids";
 import type { User } from "@/lib/types";
-import { getRecommendedGoldRaidIds, userGoldPlan } from "@/lib/gold";
+import { getWeeklyRecommendations, userGoldPlan } from "@/lib/gold";
 import type { GoldOverrides } from "@/lib/gold-overrides";
 import RoleBadge from "@/components/ui/RoleBadge";
 import MascotCursor from "@/components/ui/MascotCursor";
@@ -75,27 +75,28 @@ export interface PartyClearSubmitPayload {
 
 export default function CustomClearPanel({
   users,
+  previews,
+  onImport,
   goldOverrides,
   raids = DEFAULT_RAID_DEFINITIONS,
   onPartyClearSubmit,
 }: {
   users: User[];
+  previews: User[];
+  onImport: (name: string) => void;
   goldOverrides?: GoldOverrides;
   raids?: RaidDefinition[];
   onPartyClearSubmit: (payload: PartyClearSubmitPayload) => void;
 }) {
   const [raidId, setRaidId] = useState<RaidId | null>(null);
-  const [selected, setSelected] = useState<SelectedMember[]>([]);
+  const [selection, setSelected] = useState<SelectedMember[]>([]);
   const [clearing, setClearing] = useState(false);
   const [mascotPos, setMascotPos] = useState<{ x: number; y: number } | null>(
     null,
   );
 
   const roster = useMemo(() => buildRoster(users), [users]);
-  const hasCharacters = roster.length > 0;
-
-  const selectedCharacterIds = new Set(selected.map((s) => s.characterId));
-  const selectedUserIds = new Set(selected.map((s) => s.userId));
+  const hasCharacters = roster.length > 0 || previews.length > 0;
 
   const { order, saveRaidOrder, saveUserOrder, error: orderError } =
     useClearPanelOrder();
@@ -110,7 +111,7 @@ export default function CustomClearPanel({
   }, [raids, order.raidIds]);
   const orderedRaidIds = orderedRaids.map((raid) => raid.id);
 
-  /** 전체 유저 순서. 화면엔 이 레이드에 배정된 유저만 보이지만 저장은 전체로 한다 */
+  /** 표시 중인 등록 유저만 이동하고 저장은 전체 등록 순서로 한다. */
   const fullUserOrder = useMemo(
     () => applySavedOrder(order.userIds, users.map((u) => u.id)),
     [users, order.userIds],
@@ -123,38 +124,36 @@ export default function CustomClearPanel({
       .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
   }, [users, fullUserOrder]);
 
-  const usersForRaid = useMemo(() => {
-    if (!raidId) return [];
-
-    return usersWithChars
-      .map((user) => ({
-        ...user,
-        characters: user.characters.filter((character) =>
-          character.assignedRaids.includes(raidId),
-        ),
-      }))
-      .filter((user) => user.characters.length > 0);
-  }, [raidId, usersWithChars]);
-
-  const visibleUserIds = usersForRaid.map((user) => user.id);
-
-  /** 선택한 레이드에서 골드를 받아야 하는 캐릭 (유저별 골드 기준 반영) */
-  const goldTargetCharacterIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!raidId) return ids;
-
-    for (const user of usersWithChars) {
-      for (const character of user.characters) {
-        const recommended = getRecommendedGoldRaidIds(
-          character,
-          userGoldPlan(user),
-          goldOverrides,
-        );
-        if (recommended.has(raidId)) ids.add(character.id);
+  // 추천표와 완전히 같은 주간 목록을 사용한다. 이미 깬 난이도도 취소할 수 있다.
+  const byRaid = useMemo(() => {
+    const result = new Map<string, User[]>();
+    for (const user of [...usersWithChars, ...previews]) {
+      const grouped = new Map<string, User["characters"]>();
+      for (const c of user.characters) {
+        const picks = getWeeklyRecommendations(c, userGoldPlan(user), goldOverrides, raids);
+        for (const { raidId: id } of picks) {
+          const characters = grouped.get(id) ?? [];
+          characters.push(c);
+          grouped.set(id, characters);
+        }
+      }
+      for (const [id, characters] of grouped) {
+        const list = result.get(id) ?? [];
+        list.push({ ...user, characters });
+        result.set(id, list);
       }
     }
-    return ids;
-  }, [raidId, usersWithChars, goldOverrides]);
+    return result;
+  }, [usersWithChars, previews, raids, goldOverrides]);
+
+  const usersForRaid = raidId ? byRaid.get(raidId) ?? [] : [];
+  const previewIds = new Set(previews.map(u => u.id));
+  const visibleUserIds = usersForRaid.map(u => u.id).filter(id => !previewIds.has(id));
+  const selected = selection.filter(m => usersForRaid.some(u =>
+    u.id === m.userId && !previewIds.has(u.id) && u.characters.some(c => c.id === m.characterId)
+  ));
+  const selectedCharacterIds = new Set(selected.map(s => s.characterId));
+  const selectedUserIds = new Set(selected.map(s => s.userId));
 
   const isAlreadyCleared = useCallback(
     (m: SelectedMember) => {
@@ -212,7 +211,7 @@ export default function CustomClearPanel({
         <div>
           <h3 className="font-semibold tracking-tight">직접 클리어 체크</h3>
           <p className="mt-0.5 text-sm text-muted lg:text-xs">
-            공팟·2인팟 등 자유 조합. 레이드와 같이 간 캐릭만 골라 체크.
+            주간 추천과 직접 배정한 레이드에서 같이 간 캐릭터를 선택하세요.
           </p>
           {orderError && (
             <p className="mt-1 text-xs text-[var(--danger-text)]">{orderError}</p>
@@ -274,7 +273,7 @@ export default function CustomClearPanel({
                   raidDrag.overIndex === index && raidDrag.dragIndex !== index,
                 )}`}
               >
-                {raid.label}
+                {raid.label} · {byRaid.get(raid.id)?.reduce((n, u) => n + u.characters.length, 0) ?? 0}명
               </button>
             ))}
           </div>
@@ -288,9 +287,9 @@ export default function CustomClearPanel({
                 (인원당 1캐릭)
               </span>
             )}
-            {raidId && goldTargetCharacterIds.size > 0 && (
+            {raidId && usersForRaid.length > 0 && (
               <span className="ml-2 font-normal text-accent-soft">
-                ★ 골드 받아야 하는 캐릭
+                ★ 유통 수급 캐릭터
               </span>
             )}
           </p>
@@ -301,19 +300,19 @@ export default function CustomClearPanel({
             </p>
           ) : usersForRaid.length === 0 ? (
             <p className="rounded-lg border border-dashed border-dashed-border px-4 py-5 text-center text-sm text-muted lg:py-4 lg:text-xs">
-              이 레이드에 배정된 캐릭터가 없어요.
+              이 난이도에 추천되거나 배정된 캐릭터가 없어요.
             </p>
           ) : (
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2">
               {usersForRaid.map((user, index) => (
                 <div
                   key={user.id}
                   data-clear-user-card
                   onDragOver={(e) => {
-                    if (userDrag.dragIndex !== null) userDrag.handleDragOver(e, index);
+                    if (!previewIds.has(user.id) && userDrag.dragIndex !== null) userDrag.handleDragOver(e, index);
                   }}
                   onDrop={(e) => {
-                    if (userDrag.dragIndex === null) return;
+                    if (previewIds.has(user.id) || userDrag.dragIndex === null) return;
                     userDrag.createDropHandler(index, visibleUserIds, (next) =>
                       saveUserOrder(reorderSubset(fullUserOrder, next)),
                     )(e);
@@ -324,7 +323,7 @@ export default function CustomClearPanel({
                   )}`}
                 >
                   <div className="mb-1.5 flex items-center gap-1">
-                    <ReorderGrip
+                    {!previewIds.has(user.id) && <ReorderGrip
                       label="유저 순서 변경"
                       onDragStart={(e) =>
                         userDrag.handleDragStart(
@@ -335,11 +334,17 @@ export default function CustomClearPanel({
                         )(e)
                       }
                       onDragEnd={userDrag.handleDragEnd}
-                    />
+                    />}
                     <p className="truncate text-[13px] font-medium lg:text-xs">
                       {user.nickname}
                     </p>
                   </div>
+                  {previewIds.has(user.id) && (
+                    <button type="button" onClick={() => onImport(user.nickname)}
+                      className="mb-2 text-[11px] text-muted underline underline-offset-2 hover:text-foreground">
+                      미등록 · 선택 등록 후 체크
+                    </button>
+                  )}
                   <div className="flex flex-col gap-1.5">
                     {user.characters.map((character) => {
                       const isSelected = selectedCharacterIds.has(character.id);
@@ -347,15 +352,13 @@ export default function CustomClearPanel({
                         character.clearedRaids.includes(raidId);
                       const blockedByUser =
                         selectedUserIds.has(user.id) && !isSelected;
-                      const isGoldTarget = goldTargetCharacterIds.has(
-                        character.id,
-                      );
+                      const isGoldTarget = character.goldIncluded && !character.noGoldRaids.includes(raidId);
 
                       return (
                         <button
                           key={character.id}
                           type="button"
-                          disabled={blockedByUser}
+                          disabled={blockedByUser || previewIds.has(user.id)}
                           onClick={() =>
                             toggleCharacter(user.id, character.id)
                           }
@@ -364,7 +367,7 @@ export default function CustomClearPanel({
                             alreadyCleared,
                             blockedByUser,
                           )}
-                          title={isGoldTarget ? "골드 수급 레이드" : undefined}
+                          title={previewIds.has(user.id) ? "등록 후 체크할 수 있어요" : character.name}
                           className="flex items-center gap-1 rounded-md border px-2 py-1.5 text-left text-xs transition hover:border-border-strong disabled:cursor-not-allowed lg:py-1 lg:text-[11px]"
                         >
                           <RoleBadge role={character.role} />

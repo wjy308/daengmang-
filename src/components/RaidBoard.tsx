@@ -5,16 +5,15 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import AmajdaChecklist from "@/components/AmajdaChecklist";
 import AmajdaNotifyModal from "@/components/AmajdaNotifyModal";
-import Dashboard from "@/components/Dashboard";
-import PartyPlanner from "@/components/PartyPlanner";
+// import PartyPlanner from "@/components/PartyPlanner";
 import CustomClearPanel, {
   type PartyClearSubmitPayload,
 } from "@/components/CustomClearPanel";
-import RaidManager from "@/components/RaidManager";
-import RiceCalculator from "@/components/RiceCalculator";
-import AccessoryQualityCalculator, {
-  AccessoryButtonArt,
-} from "@/components/AccessoryQualityCalculator";
+// import RaidManager from "@/components/RaidManager";
+import LostArkImport from "@/components/LostArkImport";
+import RaidEligibility from "@/components/RaidEligibility";
+import CraftProfitDialog, { CraftIcon } from "@/components/CraftProfitDialog";
+// import RiceCalculator from "@/components/RiceCalculator";
 import ThemeToggle from "@/components/ThemeToggle";
 import {
   filterUsersNeedingAmajdaNotify,
@@ -29,6 +28,7 @@ import LeaderTools from "@/components/LeaderTools";
 import RaidDefinitionModal from "@/components/RaidDefinitionModal";
 import AnnouncementModal from "@/components/AnnouncementModal";
 import { DEFAULT_RAID_DEFINITIONS } from "@/lib/raids";
+import type { User } from "@/lib/types";
 
 type BoardTab = "raid" | "leader";
 
@@ -43,6 +43,7 @@ export default function RaidBoard() {
     useBrowserProfile();
   const { overrides: goldOverrides, setOverride: setGoldOverride, resetOverride: resetGoldOverride, resetAll: resetAllGold } = useGoldOverrides();
   const [goldTableOpen, setGoldTableOpen] = useState(false);
+  const [craftOpen, setCraftOpen] = useState(false);
   const [raidMgrOpen, setRaidMgrOpen] = useState(false);
   const [amajdaNotifyUserIds, setAmajdaNotifyUserIds] = useState<string[]>([]);
   const [pendingPartyClear, setPendingPartyClear] =
@@ -50,14 +51,27 @@ export default function RaidBoard() {
   const pendingPartyClearRef = useRef(pendingPartyClear);
   pendingPartyClearRef.current = pendingPartyClear;
 
-  const [userNickname, setUserNickname] = useState("");
-  const [highlightCharacterId, setHighlightCharacterId] = useState<string | null>(
-    null,
-  );
+  const [importName, setImportName] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<User[]>([]);
+  const onPreview = useCallback((name: string, user: User | null) => {
+    setPreviews(previous => {
+      const rest = previous.filter(u => u.nickname !== name);
+      return user ? [...rest, user] : rest;
+    });
+  }, []);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const recommendationRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const panel = recommendationRef.current;
+    if (!panel) return;
+    // 추천표를 보는 동안에는 고정 버튼이 캐릭터 이름과 보상을 가리지 않도록 한다.
+    const observer = new IntersectionObserver(([entry]) => setShowShortcuts(!entry.isIntersecting));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [store.hydrated]);
+  // const [highlightCharacterId, setHighlightCharacterId] = useState<string | null>(null);
 
-  /** 쌀산기 — 헤더 "우끼끼" 버튼과 오른쪽 아래 원숭이 버튼이 같이 쓴다 */
-  const [riceOpen, setRiceOpen] = useState(false);
-  const [accessoryOpen, setAccessoryOpen] = useState(false);
+  // const [riceOpen, setRiceOpen] = useState(false);
   const [tab, setTab] = useState<BoardTab>("raid");
   /** 탭마다 보던 스크롤 위치 — 돌아왔을 때 제자리로 */
   const tabScrollRef = useRef<Record<BoardTab, number>>({ raid: 0, leader: 0 });
@@ -85,12 +99,13 @@ export default function RaidBoard() {
     requestAnimationFrame(() => window.scrollTo(0, tabScrollRef.current[next]));
   };
 
-  const scrollToManage = () => {
-    document.getElementById("manage")?.scrollIntoView({ behavior: "smooth" });
-  };
-
   const scrollToAmajda = () => {
     document.getElementById("amajda")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  /* 하단 관리 패널과 함께 임시 비활성화
+  const scrollToManage = () => {
+    document.getElementById("manage")?.scrollIntoView({ behavior: "smooth" });
   };
 
   const handleEditUser = (userId: string) => {
@@ -104,6 +119,7 @@ export default function RaidBoard() {
     setHighlightCharacterId(characterId);
     scrollToManage();
   };
+  */
 
   const openAmajdaModal = useCallback((userIds: string[]) => {
     if (userIds.length === 0) return;
@@ -123,19 +139,14 @@ export default function RaidBoard() {
 
   const applyPartyClear = useCallback(
     (payload: PartyClearSubmitPayload) => {
-      if (payload.toMark.length > 0) {
-        store.markPartyCleared(payload.raidId, payload.toMark);
-      }
-      if (payload.toCancel.length > 0) {
-        store.cancelPartyCleared(payload.raidId, payload.toCancel);
-      }
+      store.updatePartyClears(payload.raidId, payload.toMark, payload.toCancel);
     },
     [store],
   );
 
   const handlePartyClearSubmit = useCallback(
     (payload: PartyClearSubmitPayload) => {
-      const { toMark, toCancel } = payload;
+      const { toMark } = payload;
 
       if (toMark.length === 0) {
         applyPartyClear(payload);
@@ -202,10 +213,10 @@ export default function RaidBoard() {
   return (
     <div className="min-h-dvh bg-background">
       <header
-        className="sticky top-0 z-10 border-b border-border backdrop-blur"
+        className="daengmang-scroll sticky top-0 z-10 overflow-x-auto border-b border-border backdrop-blur"
         style={{ background: "var(--header-bg)" }}
       >
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5 lg:max-w-[1600px] lg:px-8">
+        <div className="mx-auto flex min-w-max max-w-5xl items-center justify-between gap-3 whitespace-nowrap px-4 py-2 lg:max-w-[1600px] lg:px-8 lg:py-3.5">
           <div className="flex items-center gap-3">
             <div>
               <p className="text-[11px] font-semibold tracking-wide text-accent">
@@ -233,6 +244,12 @@ export default function RaidBoard() {
                 })}
               </div>
             </div>
+            <button type="button" onClick={() => setCraftOpen(true)} aria-haspopup="dialog"
+              className="flex items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2.5 text-sm font-semibold hover:border-border-strong hover:bg-card-hover">
+              <CraftIcon />
+              제작 수익<span className="hidden lg:inline">계산기</span>
+            </button>
+            {/* 우끼끼 임시 비활성화
             <button
               type="button"
               onClick={() => setRiceOpen((v) => !v)}
@@ -251,18 +268,7 @@ export default function RaidBoard() {
               />
               우끼끼
             </button>
-            <button
-              type="button"
-              onClick={() => setAccessoryOpen((v) => !v)}
-              aria-expanded={accessoryOpen}
-              title="악세 품질"
-              className={`flex items-center gap-1.5 rounded-xl border bg-surface py-1 pl-1 pr-3 text-sm font-semibold transition hover:border-border-strong hover:text-foreground ${
-                accessoryOpen ? "border-border-strong text-foreground" : "border-border text-muted"
-              }`}
-            >
-              <AccessoryButtonArt className="size-9" />
-              악세 품질
-            </button>
+            */}
             <Link
               href="/playground"
               className="flex items-center gap-1.5 rounded-xl border border-border bg-surface py-1 pl-1 pr-3 text-sm font-semibold text-muted transition hover:border-border-strong hover:text-foreground"
@@ -304,6 +310,7 @@ export default function RaidBoard() {
                 >
                   아맞다 ↓
                 </button>
+                {/*
                 <button
                   type="button"
                   onClick={scrollToManage}
@@ -311,6 +318,7 @@ export default function RaidBoard() {
                 >
                   관리 ↓
                 </button>
+                */}
               </>
             )}
           </div>
@@ -321,7 +329,7 @@ export default function RaidBoard() {
       <LeaderTools hidden={tab !== "leader"} />
 
       <main
-        className={`mx-auto max-w-5xl space-y-8 px-4 py-8 lg:max-w-[1600px] lg:space-y-10 lg:px-8 lg:py-6 ${
+        className={`mx-auto max-w-5xl space-y-8 px-2.5 pt-3 pb-24 md:px-4 lg:max-w-[1600px] lg:space-y-10 lg:px-8 lg:pt-6 ${
           tab === "raid" ? "" : "hidden"
         }`}
       >
@@ -339,30 +347,31 @@ export default function RaidBoard() {
           </div>
         )}
 
-        <Dashboard
+        <div ref={recommendationRef}>
+          <RaidEligibility
+            users={store.users}
+            raids={store.raids}
+            overrides={goldOverrides}
+            onImport={setImportName}
+            onPreview={onPreview}
+            onManage={() => setRaidMgrOpen(true)}
+            // onEditUser={handleEditUser}
+            // onEditCharacter={handleEditCharacter}
+            onPriority={(userId, priority) => store.setUserGoldPriority(userId, priority, goldOverrides)}
+            onToggleGold={store.toggleCharacterGoldIncluded}
+            onToggleRaid={store.toggleCharacterRaid}
+          />
+        </div>
+
+        <CustomClearPanel
           users={store.users}
-          raids={store.raids}
+          previews={previews}
+          onImport={setImportName}
           goldOverrides={goldOverrides}
-          actions={
-            <PartyPlanner users={store.users} raids={store.raids} />
-          }
-          customClear={
-            <CustomClearPanel
-              users={store.users}
-              goldOverrides={goldOverrides}
-              raids={store.raids}
-              onPartyClearSubmit={handlePartyClearSubmit}
-            />
-          }
-          onEditUser={handleEditUser}
-          onEditCharacter={handleEditCharacter}
-          onReorderCharacters={store.reorderCharacters}
-          onReorderCharacterRaids={store.reorderCharacterRaids}
-          onToggleCharacterGoldIncluded={store.toggleCharacterGoldIncluded}
-          onSetUserGoldPriority={(userId, priority) =>
-            store.setUserGoldPriority(userId, priority, goldOverrides)
-          }
+          raids={store.raids}
+          onPartyClearSubmit={handlePartyClearSubmit}
         />
+        {/* <PartyPlanner users={store.users} raids={store.raids} /> */}
 
         {goldTableOpen && (
           <GoldTableModal
@@ -378,10 +387,10 @@ export default function RaidBoard() {
         {raidMgrOpen && (
           <RaidDefinitionModal
             raids={store.raids}
-            isDefault={
-              JSON.stringify(store.raids) ===
-              JSON.stringify(DEFAULT_RAID_DEFINITIONS)
-            }
+            isDefault={store.raids.length === DEFAULT_RAID_DEFINITIONS.length && store.raids.every((raid, i) => {
+              const original = DEFAULT_RAID_DEFINITIONS[i];
+              return (Object.keys(original) as (keyof typeof original)[]).every((key) => original[key] === raid[key]) && !raid.soloRaid;
+            })}
             onUpsert={store.upsertRaid}
             onDelete={store.deleteRaid}
             onReset={store.resetRaids}
@@ -405,6 +414,7 @@ export default function RaidBoard() {
           }
         />
 
+        {/* 하단 관리 임시 비활성화
         <RaidManager
           users={store.users}
           selectedUser={store.selectedUser}
@@ -415,7 +425,7 @@ export default function RaidBoard() {
             store.selectUser(id);
             setHighlightCharacterId(null);
           }}
-          onAddUser={store.addUser}
+          onAddUser={() => setImportName("")}
           onRemoveUser={store.removeUser}
           onSetUserGoldPriority={(userId, priority) =>
             store.setUserGoldPriority(userId, priority, goldOverrides)
@@ -428,13 +438,38 @@ export default function RaidBoard() {
           onToggleCharacterBonus={store.toggleCharacterBonus}
           onReorderCharacters={store.reorderCharacters}
           onReorderCharacterRaids={store.reorderCharacterRaids}
-          userNickname={userNickname}
-          onUserNicknameChange={setUserNickname}
         />
+        */}
+        {showShortcuts && <button
+          type="button"
+          onClick={() => setImportName("")}
+          className="fixed bottom-5 left-16 z-40 flex items-center gap-2 rounded-full border border-border-strong bg-surface px-4 py-3 text-sm font-semibold shadow-lg hover:bg-card-hover"
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="9" cy="7" r="4" />
+            <path d="M2 21v-2a7 6 0 0 1 13-3M19 10v8m-4-4h8" />
+          </svg>
+          실리안 유저 추가
+        </button>}
       </main>
+      <button type="button" onClick={() => setCraftOpen(true)} aria-label="제작 수익 계산기" aria-haspopup="dialog"
+        className="fixed right-3 bottom-5 z-40 flex h-11 items-center gap-2 rounded-full border border-border-strong bg-surface px-3 text-sm font-semibold shadow-lg hover:bg-surface-muted sm:right-6 sm:px-4">
+        <CraftIcon />
+        <span className="hidden sm:inline">제작 수익 계산기</span>
+      </button>
+      {craftOpen && <CraftProfitDialog onClose={() => setCraftOpen(false)} />}
+      {importName !== null && (
+        <LostArkImport
+          initialName={importName || undefined}
+          users={store.users}
+          raids={store.raids}
+          onRegister={store.addUser}
+          onClose={() => setImportName(null)}
+        />
+      )}
 
       {/* 어느 탭에 있든 떠야 하는 모달은 탭 본문 밖에 둔다 */}
-      <AnnouncementModal />
+      {store.raids.some((r) => r.id === "end-normal") && <AnnouncementModal />}
       <AmajdaNotifyModal
         users={amajdaNotifyUsers}
         open={amajdaModalOpen}
@@ -444,9 +479,11 @@ export default function RaidBoard() {
         onToggleCharacterAmajdaChecked={store.toggleCharacterAmajdaChecked}
       />
 
-      {/* 두 계산기는 따로 열려서 동시에 볼 수 있다 */}
-      <RiceCalculator open={riceOpen} onOpenChange={setRiceOpen} />
-      <AccessoryQualityCalculator open={accessoryOpen} onOpenChange={setAccessoryOpen} />
+      {/* 우끼끼 플로팅 버튼 및 계산기 임시 비활성화
+      <div className={showShortcuts ? "" : "[&>button]:hidden"}>
+        <RiceCalculator open={riceOpen} onOpenChange={setRiceOpen} />
+      </div>
+      */}
     </div>
   );
 }

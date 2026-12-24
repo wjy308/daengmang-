@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DEFAULT_RAID_DEFINITIONS, getRaid, getRaidGroups, raidsByGroup, type RaidDefinition, type RaidId } from "@/lib/raids";
+import { DEFAULT_RAID_DEFINITIONS, getRaidGroups, raidsByGroup, type RaidDefinition, type RaidId } from "@/lib/raids";
 import type { GoldOverride, GoldOverrides } from "@/lib/gold-overrides";
 import { formatGold } from "@/lib/gold";
 
@@ -45,17 +45,17 @@ function GoldInput({
 }
 
 function RaidGoldRow({
-  raidId,
+  def,
   overrides,
   onSet,
   onReset,
 }: {
-  raidId: RaidId;
+  def: RaidDefinition;
   overrides: GoldOverrides;
   onSet: (raidId: RaidId, override: GoldOverride) => void;
   onReset: (raidId: RaidId) => void;
 }) {
-  const def = getRaid(raidId);
+  const raidId = def.id;
   const ov = overrides[raidId];
 
   const bound = ov?.boundGold ?? def.boundGold;
@@ -198,7 +198,7 @@ export default function GoldTableModal({
                             귀속
                           </th>
                           <th className="pb-1 pr-2 text-right text-[10px] font-medium text-muted">
-                            일반
+                            유통
                           </th>
                           <th className="pb-1 pr-3 text-right text-[10px] font-medium text-muted">
                             더보기
@@ -215,7 +215,7 @@ export default function GoldTableModal({
                         {groupRaids.map((raid) => (
                           <RaidGoldRow
                             key={raid.id}
-                            raidId={raid.id}
+                            def={raid}
                             overrides={overrides}
                             onSet={onSet}
                             onReset={onReset}

@@ -2,6 +2,14 @@ import type { RaidId } from "./raids";
 
 export type CharacterRole = "dealer" | "support";
 
+export interface LostArkCharacter {
+  name: string;
+  itemLevel: number;
+  role: CharacterRole;
+  /** 실리안에서 이 닉네임으로 조회한 최고 전투력 */
+  combatPower: number | null;
+}
+
 /** 아맞다 체크리스트 항목 (유저·캐릭별 커스텀) */
 export interface AmajdaItem {
   id: string;
@@ -18,8 +26,11 @@ export interface AmajdaItem {
 export interface Character {
   id: string;
   name: string;
+  itemLevel?: number;
+  /** 입장 판정에 사용하는 최고 전투력 */
+  combatPower?: number | null;
   role: CharacterRole;
-  /** 계정 주간 골드 합산 대상 여부 (최대 6캐릭) */
+  /** 유통 골드 수급 대상 여부 (최대 6캐릭, 나머지는 전액 귀속) */
   goldIncluded: boolean;
   /** 이 캐릭터가 도는 레이드 */
   assignedRaids: RaidId[];
@@ -36,7 +47,7 @@ export interface Character {
 }
 
 /**
- * 캐릭터별 골드 수급 레이드(주 3개) 추천 기준
+ * 캐릭터별 골드 수급 레이드(주 2종) 추천 기준
  * - total: 귀속 포함 총 획득 골드가 큰 순
  * - normal: 거래 가능한 유통 골드가 큰 순
  */
@@ -86,8 +97,8 @@ export const GOLD_PRIORITY_LABEL: Record<GoldPriority, string> = {
 };
 
 export const GOLD_PRIORITY_HINT: Record<GoldPriority, string> = {
-  total: "귀속 포함 총 골드가 큰 레이드 3개",
-  normal: "거래 가능 골드가 큰 레이드 3개",
+  total: "총 골드가 큰 레이드 주 2종",
+  normal: "유통 골드가 큰 레이드 주 2종",
 };
 
 /** 좁은 카드 헤더용 축약 라벨 */

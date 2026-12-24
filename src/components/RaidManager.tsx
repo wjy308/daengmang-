@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listCharacterRaids } from "@/lib/character-raids";
 import type { CharacterRole, GoldPriority, User } from "@/lib/types";
 import { GOLD_PRIORITY_HINT, GOLD_PRIORITY_LABEL, ROLE_LABEL } from "@/lib/types";
@@ -30,7 +30,7 @@ interface RaidManagerProps {
   goldOverrides?: GoldOverrides;
   raids?: RaidDefinition[];
   onSelectUser: (userId: string) => void;
-  onAddUser: (nickname: string) => void;
+  onAddUser: () => void;
   onRemoveUser: (userId: string) => void;
   onSetUserGoldPriority: (userId: string, priority: GoldPriority) => void;
   onAddCharacter: (userId: string, name: string, role: CharacterRole) => void;
@@ -61,8 +61,6 @@ interface RaidManagerProps {
     characterId: string,
     raidIds: RaidId[],
   ) => void;
-  userNickname: string;
-  onUserNicknameChange: (value: string) => void;
 }
 
 export default function RaidManager({
@@ -83,8 +81,6 @@ export default function RaidManager({
   onToggleCharacterBonus,
   onReorderCharacters,
   onReorderCharacterRaids,
-  userNickname,
-  onUserNicknameChange,
 }: RaidManagerProps) {
   const highlightRef = useRef<HTMLDivElement>(null);
   const characterDrag = useDragReorder<string>();
@@ -102,12 +98,6 @@ export default function RaidManager({
     }
   }, [highlightCharacterId, selectedUser?.id]);
 
-  const handleAddUser = (e: FormEvent) => {
-    e.preventDefault();
-    onAddUser(userNickname);
-    onUserNicknameChange("");
-  };
-
   return (
     <section id="manage" className="space-y-6 border-t border-border pt-8 lg:space-y-5 lg:pt-6">
       <CollapsiblePanel
@@ -122,21 +112,13 @@ export default function RaidManager({
               유저
             </h3>
 
-            <form onSubmit={handleAddUser} className="space-y-2">
-              <input
-                type="text"
-                value={userNickname}
-                onChange={(e) => onUserNicknameChange(e.target.value)}
-                placeholder="닉네임 입력"
-                className={inputClass}
-              />
-              <button
-                type="submit"
-                className="w-full rounded-lg bg-accent py-1.5 text-sm font-medium text-accent-foreground hover:opacity-90"
-              >
-                유저 추가
-              </button>
-            </form>
+            <button
+              type="button"
+              onClick={onAddUser}
+              className="w-full rounded-lg border border-border-strong bg-card py-2 text-sm font-semibold hover:bg-card-hover"
+            >
+              + 유저 추가
+            </button>
 
             {users.length > 0 && (
               <div className="flex flex-wrap gap-2 lg:flex-col lg:gap-1.5">
@@ -172,7 +154,8 @@ export default function RaidManager({
                           }
                         }
                       }}
-                      className="ml-1 hidden text-muted-subtle hover:text-[var(--danger-text)] group-hover:inline"
+                      aria-label={`${user.nickname} 유저 삭제`}
+                      className="ml-1 px-1 text-muted hover:text-danger-text"
                     >
                       ×
                     </span>
@@ -238,9 +221,7 @@ export default function RaidManager({
                   </div>
                 </div>
                 <p className="-mt-2 text-[11px] text-muted-subtle">
-                  {GOLD_PRIORITY_HINT[selectedUser.goldPriority]} · 캐릭당 골드는 레이드
-                  3개까지, 기준을 바꾸면 ★와 무골 체크가 같이 바뀌어요 (레이드 배정은
-                  그대로)
+                  {GOLD_PRIORITY_HINT[selectedUser.goldPriority]} · 같은 레이드는 한 난이도만 배정할 수 있어요.
                   {selectedUser.characters.length > 1 && " · ⠿ 드래그로 캐릭터 순서 변경"}
                 </p>
 
@@ -257,7 +238,7 @@ export default function RaidManager({
                 ) : (
                   <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0 xl:grid-cols-2">
                     {selectedUser.characters.map((character, index) => {
-                      const sortedRaids = listCharacterRaids(character);
+                      const sortedRaids = listCharacterRaids(character, raids);
                       const highlighted = highlightCharacterId === character.id;
                       const characterIds = selectedUser.characters.map(
                         (c) => c.id,
@@ -289,6 +270,11 @@ export default function RaidManager({
                                     {character.name}
                                   </h4>
                                   <RoleBadge role={character.role} />
+                                  {character.itemLevel !== undefined && (
+                                    <span className="text-xs tabular-nums text-muted">
+                                      Lv. {character.itemLevel.toFixed(2)} · 최고 전투력 {character.combatPower?.toLocaleString("ko-KR") ?? "—"}
+                                    </span>
+                                  )}
                                   <div className="flex gap-1">
                                     {(["dealer", "support"] as const).map(
                                       (role) => (
@@ -319,10 +305,12 @@ export default function RaidManager({
                                     userId={selectedUser.id}
                                     characterId={character.id}
                                     character={character}
+                                    raids={raids}
                                     recommendedRaidIds={getRecommendedGoldRaidIds(
                                       character,
                                       goldPlan,
                                       goldOverrides,
+                                      raids,
                                     )}
                                     onReorder={onReorderCharacterRaids}
                                     className="mt-2"
@@ -332,6 +320,7 @@ export default function RaidManager({
                                   character,
                                   goldPlan,
                                   goldOverrides,
+                                  raids,
                                 ).map((group) => (
                                   <p
                                     key={group.map((r) => r.raidId).join("|")}

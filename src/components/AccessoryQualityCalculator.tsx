@@ -1,7 +1,6 @@
 "use client";
 
-import Image from "next/image";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useDraggablePanel } from "@/hooks/useDraggablePanel";
 import {
   ACCESSORY_PARTS,
@@ -12,16 +11,6 @@ import {
   type PolishStage,
   type QualityResult,
 } from "@/lib/accessory-quality";
-
-/**
- * 버튼 이미지 (우하단·헤더 버튼 공용). 비우면 점선 자리표시가 나온다.
- * 원본 게임 아이콘(42px)의 파란 테두리를 잘라내고, Lanczos로 4배(168px) 키워 살짝
- * 선명하게 한 뒤 모서리를 둥글게 깎아 둔 것. 브라우저가 42px를 늘리면 흐려서 미리 키웠다.
- */
-export const ACCESSORY_BUTTON_IMAGE: string | null = "/accessory-quality.png";
-
-/** 우하단 버튼에 마우스를 올리면 따라다니는 말풍선 */
-const FAB_PEEK_TEXT = "상상상 슈웃";
 
 /** 처음 열 때 위치 — 쌀산기(폭 24rem) 오른쪽이라 둘을 같이 열어도 안 겹친다 */
 const PANEL_DEFAULT_POS = { x: 32 + 384 + 16, y: 96 };
@@ -38,28 +27,6 @@ function qualityText(result: QualityResult): string {
   return result.status === "below" ? "범위 아래" : "범위 위";
 }
 
-/** 버튼 안의 그림 — 이미지가 없으면 자리표시 */
-export function AccessoryButtonArt({ className = "" }: { className?: string }) {
-  if (ACCESSORY_BUTTON_IMAGE) {
-    return (
-      <Image
-        src={ACCESSORY_BUTTON_IMAGE}
-        alt=""
-        width={56}
-        height={56}
-        className={`object-contain ${className}`}
-      />
-    );
-  }
-  return (
-    <span
-      className={`flex items-center justify-center rounded-lg border border-dashed border-dashed-border text-[10px] font-semibold text-muted-subtle ${className}`}
-    >
-      악세
-    </span>
-  );
-}
-
 export default function AccessoryQualityCalculator({
   open,
   onOpenChange,
@@ -70,8 +37,6 @@ export default function AccessoryQualityCalculator({
   const [part, setPart] = useState<AccessoryPart>("earring");
   const [stage, setStage] = useState<PolishStage>(0);
   const [statInput, setStatInput] = useState("");
-  const [fabPeek, setFabPeek] = useState<{ x: number; y: number } | null>(null);
-  const panelId = useId();
   const { panelProps, handleProps } = useDraggablePanel("accessory", PANEL_DEFAULT_POS, open);
 
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
@@ -99,7 +64,6 @@ export default function AccessoryQualityCalculator({
     <>
       {open && (
         <div
-          id={panelId}
           role="dialog"
           aria-modal="false"
           aria-labelledby="accessory-quality-title"
@@ -269,43 +233,6 @@ export default function AccessoryQualityCalculator({
           </div>
         </div>
       )}
-
-      {/*
-        우끼끼(쌀산기)와 같은 마우스 따라다니는 말풍선.
-        버튼이 화면 오른쪽 끝이라 커서 오른쪽에 두면 긴 문구가 잘려서 왼쪽에 띄운다.
-      */}
-      {fabPeek && (
-        <div
-          className="rice-fab-peek pointer-events-none fixed z-[60] select-none"
-          style={{
-            // fixed의 right는 스크롤바를 뺀 폭 기준이라 innerWidth 대신 clientWidth
-            right: document.documentElement.clientWidth - fabPeek.x + 14,
-            top: fabPeek.y - 10,
-          }}
-          aria-hidden
-        >
-          <span className="whitespace-nowrap rounded-full border border-accent/40 bg-surface px-2.5 py-1 text-[11px] font-bold tracking-tight text-accent shadow-md">
-            {FAB_PEEK_TEXT}
-          </span>
-        </div>
-      )}
-
-      <button
-        type="button"
-        onClick={() => onOpenChange(!open)}
-        onMouseMove={(e) => setFabPeek({ x: e.clientX, y: e.clientY })}
-        onMouseLeave={() => setFabPeek(null)}
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        aria-label={open ? "악세 품질 계산기 닫기" : "악세 품질 계산기 열기"}
-        title="악세 품질"
-        // 쌀산기 원숭이 버튼(size-14 / sm:size-16) 바로 위, 같은 크기
-        className={`fixed right-4 bottom-[5.25rem] z-40 flex size-14 items-center justify-center overflow-hidden rounded-2xl border border-border bg-surface p-1.5 transition hover:border-border-strong hover:brightness-110 active:scale-95 sm:right-6 sm:bottom-[6.25rem] sm:size-16 ${
-          open ? "ring-2 ring-accent/40" : ""
-        } ${fabPeek ? "cursor-none" : ""}`}
-      >
-        <AccessoryButtonArt className="size-full" />
-      </button>
     </>
   );
 }
