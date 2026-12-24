@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
-import { getUsers, addUser } from "@/lib/server/raid-store";
+import { getRaidBoard, addUser } from "@/lib/server/raid-store";
 
 export async function GET() {
   try {
-    const users = await getUsers();
-    return NextResponse.json({ users });
+    return NextResponse.json(await getRaidBoard(), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "데이터를 불러오지 못했습니다.";

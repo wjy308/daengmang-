@@ -3,8 +3,9 @@ import { fetchLostArkRoster } from "@/lib/server/lostark";
 
 export async function GET(request: Request) {
   try {
-    const name = new URL(request.url).searchParams.get("name") ?? "";
-    const characters = await fetchLostArkRoster(name);
+    const params = new URL(request.url).searchParams;
+    const name = params.get("name") ?? "";
+    const characters = await fetchLostArkRoster(name, { refresh: params.get("refresh") === "1" });
     return NextResponse.json({ characters });
   } catch (error) {
     return NextResponse.json(

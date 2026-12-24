@@ -55,6 +55,7 @@ function resolveSelectedUserId(
 export function useRaidStore() {
   const [data, setData] = useState<AppData>(EMPTY_DATA);
   const [raids, setRaids] = useState<RaidDefinition[]>(DEFAULT_RAID_DEFINITIONS);
+  const [dismissedPreviews, setDismissedPreviews] = useState<string[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 같은 브라우저의 연속 수정은 순서대로 저장한다. 이전 폴링 응답은 새 배정을 덮지 못한다.
@@ -67,7 +68,9 @@ export function useRaidStore() {
     return result;
   }, []);
 
-  const applyUsers = useCallback((users: User[]) => {
+  const applyBoard = useCallback(({ users, raids, dismissedPreviews }: Awaited<ReturnType<typeof raidApi.fetchRaidBoard>>) => {
+    setRaids(raids);
+    setDismissedPreviews(dismissedPreviews);
     setData((prev) => {
       const selectedUserId = resolveSelectedUserId(users, prev.selectedUserId);
       if (selectedUserId !== prev.selectedUserId) {
@@ -79,10 +82,10 @@ export function useRaidStore() {
 
   const refresh = useCallback(async () => {
     const version = writeQueue.current;
-    const users = await raidApi.fetchUsers();
+    const board = await raidApi.fetchRaidBoard();
     if (version !== writeQueue.current) return;
-    applyUsers(users);
-  }, [applyUsers]);
+    applyBoard(board);
+  }, [applyBoard]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,13 +94,9 @@ export function useRaidStore() {
       const selectedUserId = loadSelectedUserId();
       setData((prev) => ({ ...prev, selectedUserId }));
       try {
-        const [users, raidDefs] = await Promise.all([
-          raidApi.fetchUsers(),
-          raidApi.fetchRaids(),
-        ]);
+        const board = await raidApi.fetchRaidBoard();
         if (cancelled) return;
-        applyUsers(users);
-        setRaids(raidDefs);
+        applyBoard(board);
         setError(null);
       } catch (e) {
         if (cancelled) return;
@@ -113,7 +112,7 @@ export function useRaidStore() {
     return () => {
       cancelled = true;
     };
-  }, [applyUsers]);
+  }, [applyBoard]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -175,22 +174,28 @@ export function useRaidStore() {
     });
   }, [queueWrite]);
 
-  const removeUser = useCallback(
-    (userId: string) => {
-      void runMutation(
-        (prev) => {
-          const users = prev.users.filter((u) => u.id !== userId);
-          const selectedUserId = resolveSelectedUserId(
-            users,
-            prev.selectedUserId,
-          );
-          return { users, selectedUserId };
-        },
-        () => raidApi.deleteUser(userId),
-      );
-    },
-    [runMutation],
-  );
+  const removeUser = useCallback((userId: string) => queueWrite(async () => {
+    await raidApi.deleteUser(userId);
+    await refresh();
+    setError(null);
+  }), [queueWrite, refresh]);
+
+  const refreshUserCharacters = useCallback((userId: string) => queueWrite(async () => {
+    const { user, missing } = await raidApi.refreshUserCharacters(userId);
+    const stats = new Map(user.characters.map(c => [c.id, c]));
+    // 이미 화면에 반영된 다음 저장 요청의 체크 상태는 건드리지 않는다.
+    setData(prev => ({
+      ...prev,
+      users: prev.users.map(u => u.id !== userId ? u : {
+        ...u,
+        characters: u.characters.map(c => {
+          const updated = stats.get(c.id);
+          return updated ? { ...c, itemLevel: updated.itemLevel, combatPower: updated.combatPower } : c;
+        }),
+      }),
+    }));
+    return missing;
+  }), [queueWrite]);
 
   const selectUser = useCallback((userId: string) => {
     setData((prev) => {
@@ -802,25 +807,20 @@ export function useRaidStore() {
 
   // ─── 레이드 정의 CRUD ──────────────────────────────────────────────────────
 
-  const upsertRaid = useCallback(async (def: RaidDefinition) => {
-    const updated = await raidApi.upsertRaid(def);
-    setRaids(updated);
-  }, []);
+  const upsertRaid = useCallback((def: RaidDefinition) =>
+    queueWrite(async () => setRaids(await raidApi.upsertRaid(def))), [queueWrite]);
 
-  const deleteRaid = useCallback(async (raidId: string) => {
-    const updated = await raidApi.deleteRaid(raidId);
-    setRaids(updated);
-  }, []);
+  const deleteRaid = useCallback((raidId: string) =>
+    queueWrite(async () => setRaids(await raidApi.deleteRaid(raidId))), [queueWrite]);
 
-  const resetRaids = useCallback(async () => {
-    const updated = await raidApi.resetRaids();
-    setRaids(updated);
-  }, []);
+  const resetRaids = useCallback(() =>
+    queueWrite(async () => setRaids(await raidApi.resetRaids())), [queueWrite]);
 
   return {
     hydrated,
     error,
     raids,
+    dismissedPreviews,
     users: data.users,
     selectedUser,
     upsertRaid,
@@ -828,6 +828,7 @@ export function useRaidStore() {
     resetRaids,
     addUser,
     removeUser,
+    refreshUserCharacters,
     selectUser,
     addCharacter,
     setCharacterRole,

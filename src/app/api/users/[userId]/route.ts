@@ -4,6 +4,7 @@ import type { RaidId } from "@/lib/raids";
 import {
   addUserAmajdaItem,
   getRaidDefinitions,
+  refreshUserCharacters,
   removeUser,
   removeUserAmajdaItem,
   setUserAmajdaItemResetWeekly,
@@ -51,6 +52,7 @@ export async function PATCH(
     const { userId } = await params;
     const body = (await request.json()) as {
       action?:
+        | "refreshCharacters"
         | "addAmajdaItem"
         | "removeAmajdaItem"
         | "toggleAmajdaChecked"
@@ -65,6 +67,10 @@ export async function PATCH(
       goldTiePreference?: unknown;
       goldOverrides?: unknown;
     };
+
+    if (body.action === "refreshCharacters") {
+      return NextResponse.json(await refreshUserCharacters(userId));
+    }
 
     if (
       body.action === "setGoldPriority" &&

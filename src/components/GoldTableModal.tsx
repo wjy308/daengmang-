@@ -29,7 +29,7 @@ function GoldInput({
       onChange={(e) => setLocal(e.target.value)}
       onBlur={() => {
         const parsed = parseInt(local, 10);
-        if (!isNaN(parsed) && parsed >= 0) {
+        if (!isNaN(parsed) && parsed >= 0 && parsed !== value) {
           onCommit(parsed);
         } else {
           setLocal(String(value));

@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { MEMBERS } from "@/lib/members";
 import { fetchLostArkRoster } from "@/lib/server/lostark";
 import { syncCharacterNoGoldRaids, userGoldPlan } from "@/lib/gold";
 import type { GoldOverrides } from "@/lib/gold-overrides";
@@ -15,6 +16,7 @@ import type {
   ClearPanelOrder,
   CharacterRole,
   GoldPriority,
+  LostArkCharacter,
   User,
 } from "@/lib/types";
 
@@ -24,9 +26,9 @@ function includedGoldCharacterCount(user: User): number {
   return user.characters.filter((c) => c.goldIncluded).length;
 }
 
-export async function getUsers(): Promise<User[]> {
+export async function getRaidBoard() {
   const data = await loadStoredData();
-  return data.users;
+  return { users: data.users, raids: getEffectiveRaids(data), dismissedPreviews: data.dismissedPreviews ?? [] };
 }
 
 // ─── 레이드 정의 CRUD ────────────────────────────────────────────────────────
@@ -108,6 +110,37 @@ export async function setClearPanelOrder(input: {
   return next;
 }
 
+function updateStats(character: Character, entry: LostArkCharacter) {
+  character.itemLevel = entry.itemLevel;
+  if (entry.combatPower != null && entry.combatPower > (character.combatPower ?? -1)) {
+    character.combatPower = entry.combatPower;
+  }
+}
+
+export async function refreshUserCharacters(userId: string) {
+  const account = (await loadStoredData()).users.find(u => u.id === userId);
+  if (!account) throw new Error("유저를 찾을 수 없습니다.");
+  if (!account.characters.length) throw new Error("등록된 캐릭터가 없어요.");
+  const roster = await fetchLostArkRoster(account.nickname, { refresh: true });
+  const byName = new Map(roster.map(c => [c.name, c]));
+
+  // 외부 조회 중 바뀐 배정·클리어·등록 상태를 보존하고, 삭제된 유저를 다시 만들지 않는다.
+  const data = await loadStoredData();
+  const user = data.users.find(u => u.id === userId);
+  if (!user) throw new Error("유저를 찾을 수 없습니다.");
+  const missing: string[] = [];
+  for (const character of user.characters) {
+    const entry = byName.get(character.name);
+    if (entry) updateStats(character, entry);
+    if (!entry || entry.combatPower == null) missing.push(character.name);
+  }
+  if (!user.characters.some(c => byName.has(c.name))) {
+    throw new Error("실리안에서 등록된 캐릭터를 찾지 못했어요. 대표 닉네임을 확인해 주세요.");
+  }
+  await saveStoredData(data);
+  return { user, missing };
+}
+
 export async function addUser(nickname: string, characterNames: string[]): Promise<User> {
   const trimmed = nickname.trim();
   const roster = await fetchLostArkRoster(trimmed);
@@ -136,10 +169,7 @@ export async function addUser(nickname: string, characterNames: string[]): Promi
     }
     const current = user.characters.find((c) => c.name === entry.name);
     if (current) {
-      current.itemLevel = entry.itemLevel;
-      if (entry.combatPower != null && entry.combatPower > (current.combatPower ?? -1)) {
-        current.combatPower = entry.combatPower;
-      }
+      updateStats(current, entry);
     } else {
       user.characters.push({
         ...createCharacter(user, entry.name, entry.role),
@@ -149,12 +179,25 @@ export async function addUser(nickname: string, characterNames: string[]): Promi
     }
   }
   if (!existing) data.users.push(user);
+  data.dismissedPreviews = data.dismissedPreviews?.filter(name =>
+    name !== user.nickname && !user.characters.some(c => c.name === name)
+  );
   await saveStoredData(data);
   return user;
 }
 
 export async function removeUser(userId: string): Promise<void> {
   const data = await loadStoredData();
+  const removed = data.users.find(u => u.id === userId);
+  if (!removed) return;
+  const dismissed = new Set(data.dismissedPreviews);
+  for (const name of MEMBERS) {
+    if (removed.nickname === name || removed.characters.some(c => c.name === name)) dismissed.add(name);
+  }
+  data.dismissedPreviews = [...dismissed];
+  if (data.clearPanelOrder) {
+    data.clearPanelOrder.userIds = data.clearPanelOrder.userIds.filter(id => id !== userId);
+  }
   data.users = data.users.filter((u) => u.id !== userId);
   await saveStoredData(data);
 }

@@ -232,7 +232,6 @@ export default function CustomClearPanel({
                 })
                 .filter(Boolean)
                 .join(" · ")}
-              <span className="ml-1 text-muted">({selected.length}명)</span>
             </p>
           </div>
         )}
@@ -273,7 +272,7 @@ export default function CustomClearPanel({
                   raidDrag.overIndex === index && raidDrag.dragIndex !== index,
                 )}`}
               >
-                {raid.label} · {byRaid.get(raid.id)?.reduce((n, u) => n + u.characters.length, 0) ?? 0}명
+                {raid.label}
               </button>
             ))}
           </div>
@@ -433,11 +432,11 @@ export default function CustomClearPanel({
           {clearing
             ? "저장 중…"
             : toMarkCount > 0 && toCancelCount > 0
-              ? `${toMarkCount}명 클리어 · ${toCancelCount}명 취소`
+              ? "클리어 체크 · 취소 적용"
               : toMarkCount > 0
-                ? `${toMarkCount}명 클리어 체크`
+                ? "클리어 체크"
                 : toCancelCount > 0
-                  ? `${toCancelCount}명 클리어 취소`
+                  ? "클리어 취소"
                   : "캐릭을 선택해 주세요"}
         </button>
       </div>

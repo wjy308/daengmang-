@@ -85,20 +85,25 @@ async function loadRoster(name: string): Promise<LostArkCharacter[]> {
 
 // 미리보기와 등록에서 같은 명단을 사용한다. 실패한 요청은 재시도할 수 있게 뺀다.
 const cache = new Map<string, { expires: number; roster: Promise<LostArkCharacter[]> }>();
+const inFlight = new Map<string, Promise<LostArkCharacter[]>>();
 
-export function fetchLostArkRoster(characterName: string): Promise<LostArkCharacter[]> {
+export function fetchLostArkRoster(characterName: string, { refresh = false } = {}): Promise<LostArkCharacter[]> {
   const name = characterName.trim();
   if (!/^[가-힣a-zA-Z0-9]{1,24}$/.test(name)) {
     throw new Error("대표 캐릭터 닉네임을 확인해 주세요.");
   }
+  // 수동 갱신은 완료된 캐시를 건너뛰되 같은 계정의 진행 중인 요청은 공유한다.
+  const pending = inFlight.get(name);
+  if (pending) return pending;
   const cached = cache.get(name);
-  if (cached && cached.expires > Date.now()) return cached.roster;
+  if (!refresh && cached && cached.expires > Date.now()) return cached.roster;
   cache.delete(name);
   if (cache.size >= 32) cache.delete(cache.keys().next().value!);
   const roster = loadRoster(name).catch((error) => {
     cache.delete(name);
     throw error;
-  });
+  }).finally(() => inFlight.delete(name));
+  inFlight.set(name, roster);
   cache.set(name, { expires: Date.now() + CACHE_MS, roster });
   return roster;
 }

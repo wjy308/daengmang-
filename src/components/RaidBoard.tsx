@@ -350,10 +350,12 @@ export default function RaidBoard() {
         <div ref={recommendationRef}>
           <RaidEligibility
             users={store.users}
+            dismissedPreviews={store.dismissedPreviews}
             raids={store.raids}
             overrides={goldOverrides}
             onImport={setImportName}
             onPreview={onPreview}
+            onRefreshUser={store.refreshUserCharacters}
             onManage={() => setRaidMgrOpen(true)}
             // onEditUser={handleEditUser}
             // onEditCharacter={handleEditCharacter}
@@ -464,6 +466,7 @@ export default function RaidBoard() {
           users={store.users}
           raids={store.raids}
           onRegister={store.addUser}
+          onRemove={store.removeUser}
           onClose={() => setImportName(null)}
         />
       )}

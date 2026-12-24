@@ -46,20 +46,23 @@ export function CraftIcon() {
   );
 }
 
-function Field({ label, value, unit, onChange, percent = false }: {
-  label: string; value: string; unit: string; onChange: (value: string) => void; percent?: boolean;
+function Field({ label, value, unit, onChange, percent = false, pending = false }: {
+  label: string; value: string; unit: string; onChange: (value: string) => void; percent?: boolean; pending?: boolean;
 }) {
   return (
     <label className="block min-w-0 space-y-1.5">
       <span className="block text-xs font-medium">{label}</span>
       <span className="flex items-center gap-1 rounded-lg border border-border-strong bg-input px-2.5 focus-within:border-muted">
-        <input aria-label={label} value={value} inputMode={percent ? "decimal" : "numeric"} placeholder="입력"
-          className="min-w-0 flex-1 bg-transparent py-2 text-right text-sm font-semibold outline-none"
-          onFocus={e => e.currentTarget.select()}
-          onChange={e => {
-            const next = e.target.value.trim().replace(/,/g, "");
-            if (percent ? /^\d{0,3}(?:\.\d{0,2})?$/.test(next) : /^\d{0,8}$/.test(next)) onChange(next);
-          }}/>
+        <span className="relative min-w-0 flex-1">
+          <input aria-label={label} value={value} inputMode={percent ? "decimal" : "numeric"} placeholder={pending ? "" : "입력"}
+            className="peer block w-full bg-transparent py-2 text-right text-sm font-semibold outline-none"
+            onFocus={e => e.currentTarget.select()}
+            onChange={e => {
+              const next = e.target.value.trim().replace(/,/g, "");
+              if (percent ? /^\d{0,3}(?:\.\d{0,2})?$/.test(next) : /^\d{0,8}$/.test(next)) onChange(next);
+            }}/>
+          {pending && !value && <span aria-hidden="true" className="skeleton pointer-events-none absolute inset-y-0 right-0 my-auto h-3 w-1/2 peer-focus:hidden" />}
+        </span>
         <span className="text-[11px] text-muted">{unit}</span>
       </span>
     </label>
@@ -146,6 +149,33 @@ function Volume({ data }: { data?: TradeVolume }) {
   );
 }
 
+function ResultsSkeleton() {
+  return (
+    <div aria-hidden="true" className="space-y-3">
+      <div className="space-y-3 rounded-xl border border-border bg-surface-muted px-4 py-4">
+        <span className="skeleton h-3 w-32" />
+        <div className="flex justify-between">
+          <span className="skeleton h-5 w-2/5 sm:w-48" />
+          <span className="skeleton h-5 w-1/3 sm:w-32" />
+        </div>
+        <span className="skeleton h-3 w-2/3 sm:w-64" />
+        <div className="border-t border-border pt-3"><span className="skeleton h-3 w-3/4 sm:w-96" /></div>
+      </div>
+      <div className="divide-y divide-border rounded-xl border border-border bg-card">
+        <div className="hidden h-9 rounded-t-xl bg-surface-muted sm:block" />
+        {ITEM_KEYS.map(key => (
+          <div key={key} className={`${resultGrid} gap-y-6 px-3 py-6 sm:py-7`}>
+            <span className="skeleton h-4 w-4/5" />
+            {Array.from({ length: 5 }, (_, i) => (
+              <span key={i} className={`skeleton h-3 justify-self-end ${i % 2 ? "w-2/3" : "w-1/2"}`} />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Results({ result, volumes = {} }: {
   result: NonNullable<ReturnType<typeof estimateCrafting>>;
   volumes?: MarketSnapshot["volumes"];
@@ -157,7 +187,7 @@ function Results({ result, volumes = {} }: {
   const pick = recommendation?.product;
   const pickVolume = pick && volumes[pick.key];
   return (
-    <section className="space-y-3" aria-label="수익 비교">
+    <section className="content-enter space-y-3" aria-label="수익 비교">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-muted px-4 py-3" aria-live="polite">
         <div>
           <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
@@ -367,13 +397,13 @@ export default function CraftProfitDialog({ onClose }: { onClose: () => void }) 
         const box = e.currentTarget.getBoundingClientRect();
         if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) onClose();
       }}
-      className="fixed inset-0 m-auto w-[min(62rem,96vw)] max-w-none rounded-2xl border border-border-strong bg-surface text-foreground shadow-xl backdrop:bg-black/60">
-      <div className="flex max-h-[90dvh] flex-col tabular-nums">
-        <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
+      className="fixed inset-0 m-auto h-[min(56rem,90dvh)] max-h-none w-[min(62rem,96vw)] max-w-none overflow-hidden rounded-2xl border border-border-strong bg-surface text-foreground shadow-xl backdrop:bg-black/60">
+      <div className="flex h-full flex-col tabular-nums">
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2"><CraftIcon /><h2 id="craft-title" className="text-lg font-bold tracking-tight">제작 수익 계산기</h2></div>
           <button type="button" aria-label="계산기 닫기" onClick={onClose} className="grid size-8 place-items-center rounded-lg text-xl text-muted hover:bg-surface-muted hover:text-foreground">×</button>
         </header>
-        <div className="daengmang-scroll min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
+        <div className="daengmang-scroll min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 [scrollbar-gutter:stable] sm:p-5">
           <section aria-label="계산 설정">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">계산 설정</h3>
@@ -417,13 +447,13 @@ export default function CraftProfitDialog({ onClose }: { onClose: () => void }) 
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {ITEM_KEYS.map(k => (
-                <Field key={k} label={CRAFT_ITEMS[k].name} value={fields[k] ?? ""} unit={CRAFT_ITEMS[k].bundle === 1 ? "G / 개" : `G / ${CRAFT_ITEMS[k].bundle}개`}
+                <Field key={k} label={CRAFT_ITEMS[k].name} value={fields[k] ?? ""} pending={loading && !snapshot} unit={CRAFT_ITEMS[k].bundle === 1 ? "G / 개" : `G / ${CRAFT_ITEMS[k].bundle}개`}
                   onChange={value => { edited.current.add(k); setFields(prev => ({ ...prev, [k]: value })); }} />
               ))}
             </div>
             {error && <p role="alert" className="mt-2 text-xs text-danger-text">{error}</p>}
           </section>
-          {result && <Results result={result} volumes={snapshot?.volumes} />}
+          {result ? <Results result={result} volumes={snapshot?.volumes} /> : loading && !invalid && <ResultsSkeleton />}
           {!invalid && !loading && ITEM_KEYS.some(k => !prices[k]) && <p className="text-xs text-muted">비교할 품목의 가격과 생명의 결정 100개 가격을 1G 이상으로 입력해 주세요.</p>}
         </div>
       </div>

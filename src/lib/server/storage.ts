@@ -14,6 +14,8 @@ const DATA_FILE = path.join(DATA_DIR, "raid-data.json");
 
 export interface StoredData {
   users: User[];
+  /** 삭제한 고정 멤버를 미등록 미리보기로 다시 불러오지 않는다. */
+  dismissedPreviews?: string[];
   /** KST 기준 마지막 주간 리셋 기준키 (YYYY-MM-DD) */
   weeklyResetKey?: string;
   /**
@@ -157,6 +159,7 @@ function parseStoredData(raw: unknown): StoredData {
     weeklyResetKey:
       typeof record.weeklyResetKey === "string" ? record.weeklyResetKey : undefined,
     customRaids: customRaids ?? recoverAssignedCustomRaids(users),
+    dismissedPreviews: parseIdList(record.dismissedPreviews),
     clearPanelOrder: parseClearPanelOrder(record.clearPanelOrder),
   };
 }

@@ -67,16 +67,25 @@ export async function resetRaids(): Promise<RaidDefinition[]> {
 
 // ─── 유저 API ────────────────────────────────────────────────────────────────
 
-export async function fetchUsers(): Promise<User[]> {
-  const data = await request<{ users: User[] }>("/api/users");
-  return data.users;
+export function fetchRaidBoard() {
+  return request<{ users: User[]; raids: RaidDefinition[]; dismissedPreviews: string[] }>(
+    "/api/users", { cache: "no-store" },
+  );
 }
 
-export async function fetchRoster(nickname: string): Promise<LostArkCharacter[]> {
+export async function fetchRoster(nickname: string, { refresh = false } = {}): Promise<LostArkCharacter[]> {
   const { characters } = await request<{ characters: LostArkCharacter[] }>(
-    `/api/lostark?name=${encodeURIComponent(nickname)}`,
+    `/api/lostark?name=${encodeURIComponent(nickname)}${refresh ? "&refresh=1" : ""}`,
+    { cache: "no-store" },
   );
   return characters;
+}
+
+export function refreshUserCharacters(userId: string) {
+  return request<{ user: User; missing: string[] }>(`/api/users/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ action: "refreshCharacters" }),
+  });
 }
 
 export async function createUser(nickname: string, characterNames: string[]): Promise<User> {
