@@ -11,14 +11,18 @@ export function SupportMark() {
   );
 }
 
-export default function RoleBadge({ role }: { role: CharacterRole }) {
-  if (role === "support") return <SupportMark />;
+export default function RoleBadge({ role, supportStyle = "icon" }: {
+  role: CharacterRole;
+  supportStyle?: "icon" | "text";
+}) {
+  const isSupport = role === "support";
+  if (isSupport && supportStyle === "icon") return <SupportMark />;
   return (
     <span
       className="inline-flex shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
       style={{
-        background: "var(--dealer-bg)",
-        color: "var(--dealer-text)",
+        background: isSupport ? "var(--support-bg)" : "var(--dealer-bg)",
+        color: isSupport ? "var(--support-text)" : "var(--dealer-text)",
       }}
     >
       {ROLE_LABEL[role]}

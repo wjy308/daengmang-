@@ -369,7 +369,7 @@ export default function CustomClearPanel({
                           title={previewIds.has(user.id) ? "등록 후 체크할 수 있어요" : character.name}
                           className="flex items-center gap-1 rounded-md border px-2 py-1.5 text-left text-xs transition hover:border-border-strong disabled:cursor-not-allowed lg:py-1 lg:text-[11px]"
                         >
-                          <RoleBadge role={character.role} />
+                          <RoleBadge role={character.role} supportStyle="text" />
                           {isGoldTarget && (
                             <span className="shrink-0 text-accent">★</span>
                           )}
